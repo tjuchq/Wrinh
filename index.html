@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>古汉语押韵分析平台</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header>
+  <div class="brand"><span id="brand-text">古汉语押韵分析平台</span><span class="badge" id="brand-ver">v0.6</span></div>
+  <nav id="nav"></nav>
+  <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">连接中…</span></div>
+</header>
+
+<div id="file-banner" class="banner hidden">
+  检测到是直接双击打开的（file:// 方式）：浏览器安全策略不允许页面读取本地 CSV，
+  数据无法加载、热更新不可用。请关闭本页，改用双击网站目录下的
+  <b>启动网站.bat</b> 启动。
+</div>
+
+<div class="banner">
+  本站仅为爱好者用 WorkBuddy 制作的辅助工具，对结果的严谨性不负任何责任——请尽可能不要用于学术研究，输出结果请勿用于论文发表。
+</div>
+
+<main id="main"></main>
+
+<footer>
+  数据层目录：<code>data/</code>（在 Excel 里改 CSV 保存后约 1 秒自动刷新）<br>
+  致谢：中古音韵地位与异体字转换数据由 <b>unt（Phesoca）</b>提供，上古音韵地位采用
+  <b>Nulll</b> 的 PBOC 体系，韵脚提取逻辑与离合指数计算方法参考了 <b>msoeg</b> 的表格。<br>
+  预设拟音：
+  <table>
+    <thead><tr><th>拟音名（暂定）</th><th>大致参考时期（边界模糊，请按需选择）</th><th>参考</th></tr></thead>
+    <tbody>
+      <tr><td>上古</td><td>待定</td><td>Nulll 的 PBOC（部分写法有改动）</td></tr>
+      <tr><td>战汉</td><td>待定</td><td>待定</td></tr>
+      <tr><td>东汉</td><td>待定</td><td>待定</td></tr>
+      <tr><td>魏晋</td><td>待定</td><td>待定</td></tr>
+      <tr><td>晋宋</td><td>待定</td><td>待定</td></tr>
+      <tr><td>切韵</td><td>延兴元年(471)~贞观二十三年(649)</td><td>unt（Phesoca）论文中的结果</td></tr>
+      <tr><td>盛唐</td><td>永徽元年(650)~元和十五年(820)</td><td>unt（Phesoca）推导器中的方案及《平水韵》，改写为 ±RTR 形式</td></tr>
+      <tr><td>韵图</td><td>长庆元年(821)~至道三年(997)</td><td>unt（Phesoca）推导器中的方案</td></tr>
+      <tr><td>北宋</td><td>咸平元年(998)~靖康二年(1127)</td><td>unt（Phesoca）推导器中的方案</td></tr>
+      <tr><td>金蒙</td><td>天会六年(1128)~至元三十一年(1294)</td><td>unt（Phesoca）推导器中《蒙古字韵》方案及 msoeg 的金代押韵结果</td></tr>
+      <tr><td>中原</td><td>待定</td><td>unt（Phesoca）推导器中《中原音韵》方案</td></tr>
+      <tr><td>明清诸拟音、泛方言祖语拟音</td><td>待定</td><td>待定</td></tr>
+    </tbody>
+  </table>
+  各时代读音将来填入判定表拟音列后，各页分析即可按所选时代读音展开。
+</footer>
+
+<div id="toast-box"></div>
+
+<!-- ============================================================
+     模块加载顺序（改模块请到对应文件，不要在这里堆代码）：
+     js/core/utils.js    工具 + 页面注册表
+     js/core/datahub.js  数据中枢（CSV 热更新接收端）
+     js/pages/p1.js      页1 · 韵段提取
+     js/pages/p2.js      页2 · 韵脚力导向图
+     js/pages/p3.js      页3 · 中古韵分析（预留）
+     js/pages/p4.js      页4 · 押韵分析（超切）（预留）
+     js/pages/p5.js      页5 · 辅助查询（预留）
+     js/pages/p6.js      页6 · 押韵助手（预留）
+     js/core/app.js      应用外壳：路由 / 配置 / 连接状态 / 启动
+     ============================================================ -->
+<script src="js/core/utils.js" charset="utf-8"></script>
+<script src="js/core/datahub.js" charset="utf-8"></script>
+<script src="js/pages/p1.js" charset="utf-8"></script>
+<script src="js/pages/p2.js" charset="utf-8"></script>
+<script src="js/pages/p3.js" charset="utf-8"></script>
+<script src="js/pages/p4.js" charset="utf-8"></script>
+<script src="js/pages/p5.js" charset="utf-8"></script>
+<script src="js/pages/p6.js" charset="utf-8"></script>
+<script src="js/core/app.js" charset="utf-8"></script>
+</body>
+</html>

@@ -1,0 +1,1741 @@
+"use strict";
+/* ================================================================
+ * js/pages/p2.js —— 页2 · 韵脚力导向图（v0.8）
+ * ----------------------------------------------------------------
+ * 机理（参照力导向图通用定义与用户参考图）：
+ *   - 模拟节点间引力（边=弹簧，相押次数越多越强、越短）与斥力，
+ *     稳定后绘制；连线长度/角度不承载变量；
+ *   - 节点 = 韵脚字（纯文字、无边框无底色），两种尺寸模式可切换；
+ *   - 画布长宽可自定义（宽 0 = 自动铺满面板）。
+ *
+ * v0.8：① 韵母归一（恢复韵目制，仅東一三/庚二三/麻二三/歌一三带切韵等）；
+ *   ② 导出改真 .xlsx（零依赖 zip+OOXML）；③ 单字改色=图内单击选字或手动输入，
+ *   繁简/异体都认；④ 双击节点显示包含该字的韵段。
+ * v0.7：
+ *   - 韵母细化到「韻+等」：东一/东三、庚二/庚三、麻二/麻三视为不同韵母；
+ *     节点自带 n.ym（页1读音直取/粘贴标识「字[韻+等+聲]」解析/判定表回查）；
+ *   - 韵母池/一键按摄：摄→韵目按 TshetUinh 韻到攝（内置）；
+ *   - 单字改色 = 改组（manualGroup）：聚类着色改聚类信息（跟随参照字所在组）、
+ *     韵母组着色改韵母组；着色与导出都按改后的为准；不着色时不可改；
+ *   - 导出按着色模式：聚类=组号（改后的）；韵母组=韵部/摄/韵母/韵母组；
+ *     不着色=不含分组与韵母相关信息；
+ *   - 数据：页1结果（遵循页1筛选，带选定读音的韵母）/粘贴/导入 TXT。
+ * 已知行为：两两连接为近完全图，割点少，聚类可能分不足目标组数（保留不改）。
+ * ================================================================ */
+const P2Graph = {
+  nodes: [], links: [],
+  colorMap: {}, groupColors: {},
+  manualColors: {},                // 单字手动改色（v0.6）：key -> css 颜色；重建图形后仍生效
+  manualGroup: { cluster: {}, yunmu: {} },  // v0.7 单字改组：
+                                   //   cluster: key -> 参照字key（跟随其所在组）
+                                   //   yunmu:   key -> 韵母组名（直接指定组）
+  manualNames: {},                 // v0.9 聚类组名（组首字key -> 自定义名）
+  src: "p1",                       // p1 | paste | csv（当前图形来源）
+  EXAMPLE2: "示例/力导向韵段.txt",  // 示例韵段（默认数据）
+  manual: false,                   // 用户手动选过来源后，数据热更新不再自动覆盖
+  colorMode: "none",               // none=不着色(默认) | cluster=按聚类 | yunmu=按切韵韵母
+  mergeSame: false,                // 同字异音合并为同一字（默认分字）
+  k: 5,                            // 聚类数（着色/导出分组用，球形 k-means）
+  linkMode: "seq",                 // seq=顺次连接（默认） | pair=两两连接
+  size: { w: 0, h: 800 },          // 画布尺寸（w=0 表示自动铺满面板）
+  mode: "uniform",                 // "uniform"=所有字等大（v0.9 默认） | "freq"=频率高者大
+  fontScale: 1,                    // v0.9 字号整体缩放系数（两种字体模式下都可用）
+  alpha: 0, raf: 0,
+  view: { x: 0, y: 0, k: 1 },
+  drag: null,
+  SPRING: 0.5,                     // 平方弹簧系数：F = 0.5 × w × (d-rest)²/100（伸长越多拉力越强，量级压制斥力）
+  G: 2500,                         // 斥力基数：斥力 = 倍数 × G / d²（近强远弱；已按"除10"量级标定）
+  repelRatio: 5,                   // 斥力/引力倍数（默认随连接算法：顺次=5，两两=1）
+  RATIO_DEF: { seq: 5, pair: 1 },      // 各连接算法的默认倍数
+  RATIO_RANGE: { seq: [0, 100], pair: [0, 20] },  // 各连接算法的倍数范围
+  NONLINK_BOOST: 3,                // 同岛未连接节点对的排斥倍数（防叠字）
+  ISLAND_SEP: 260,                 // 异岛"已分隔"阈值（px）：达到后仅保留弱排斥
+  ISLAND_PUSH: 6,                  // 异岛未达分隔阈值时的优先强排斥倍数
+  DIFF_SCALE: 0.2,                 // 异岛已分隔后的排斥缩放（团间不相互推挤）
+  MAX_REST: 70,                    // 线段静息长度上限（平均边长不能太长）
+
+  /* ---------- 画布与尺寸 ---------- */
+  bind(canvas){
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.applyResize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const wrap = canvas.parentNode;
+      const w = this.size.w > 0 ? this.size.w
+        : Math.max(320, wrap.clientWidth - 2);
+      const h = Math.max(240, this.size.h || 800);
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      this.dpr = dpr;
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.cx = w / 2;
+      this.cy = h / 2;
+      this.wake();
+    };
+    window.addEventListener("resize", this.applyResize);
+    if (typeof ResizeObserver !== "undefined"){
+      this.ro = new ResizeObserver(() => this.applyResize());
+      this.ro.observe(canvas.parentNode);
+    }
+    this.applyResize();
+    this.bindEvents();
+  },
+
+  applySize(w, h){
+    this.size = { w: Math.max(0, w || 0), h: Math.max(240, h || 800) };
+    this.applyResize();
+  },
+
+  /* ---------- 节点/边构建 ----------
+   * segs: [ [ {ch, val}, ... ], ... ]  val=该字本次读音的判定值（可空）
+   * keyOf: 默认 字+判定值（同字异音=不同节点）；勾选合并后按字面。 */
+  keyOf(ch, val){
+    return (this.mergeSame || !val) ? ch : ch + "·" + val;
+  },
+
+  /* v0.8 韵母归一：恢复韵目制——仅多等韵 東(一三)/庚(二三)/麻(二三)/歌(一三)
+     带切韵等（東一/東三、庚二/庚三、麻二/麻三、歌一/歌三），其余只按韵目。
+     用户 2026-10-19 指定（全韻+等版视觉过乱）。 */
+  NORM_YM_DENG: { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" },
+  normYm(ym){
+    if (!ym) return "";
+    const y = ym[0], deng = ym.slice(1);
+    const allow = this.NORM_YM_DENG[y];
+    if (!allow) return y;                       // 非多等韵：只按韵目
+    return (deng && allow.includes(deng)) ? ym : y + (deng || "");
+  },
+
+  /* 「韻+等+聲」韵母标识解析（页1多音字标识 思[之三平] 的括号内容）：
+     之三平 → {ym:之, tone:平}（ym 经 normYm 归一，仅東庚麻歌带等）；
+     兼容旧式「之平」；不是该格式返回 null */
+  parseCompact(v){
+    const s = (v || "").replace(/\s+/g, "");
+    if (s.length === 3 && "平上去入".indexOf(s[2]) >= 0 &&
+        "一二三四".indexOf(s[1]) >= 0 && /[\u3400-\u9fff]/.test(s[0]))
+      return { ym: this.normYm(s[0] + s[1]), tone: s[2] };
+    if (s.length === 2 && "平上去入".indexOf(s[1]) >= 0 &&
+        /[\u3400-\u9fff]/.test(s[0]))
+      return { ym: this.normYm(s[0]), tone: s[1] };
+    return null;
+  },
+
+  buildFromSegs(segs, meta){
+    const pair = new Map();
+    const ymByKey = {};   // key -> 韵母（着色/导出用；同 key 多段以首见为准）
+    this._hueSeed = Math.random() * 360;   // v0.9：重新生成图形换一组色相
+    this.segsData = segs;   // v0.8：原始韵段（双击节点显示含该字的韵段用）
+    this.segsMeta = meta || segs.map((_, i) => ({ idx: i }));   // v0.10 段元数据（回写定位）
+    let used = 0;
+    for (const seg of segs){
+      /* 段内去重（同一位置重复出现的同音字只算一次），保持出现顺序 */
+      const seq = [];
+      const seen = new Set();
+      for (const it of seg){
+        const key = this.keyOf(it.ch, it.val);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        /* 韵目解析优先级（v0.9d）：页1提供 → 完整标识「麻三上/之平」解析 →
+           单韵目字（旧式）→ 判定值回查 → 字首韵母 */
+        let ym = it.ym || "";
+        if (!ym && it.val){
+          const pc = this.parseCompact(it.val);
+          if (pc) ym = pc.ym;                      // 完整标识（含等）
+          else if (/[\u3400-\u9fff]/.test(it.val[0])) ym = it.val[0];
+          else {
+            const y2 = this.yunmu2 ? this.yunmu2[it.ch + "·" + it.val] : "";
+            if (y2) ym = y2;
+          }
+        }
+        if (!ym && this.yunmu1){
+          const y1 = this.yunmu1[it.ch];
+          if (y1) ym = y1;
+        }
+        ym = this.normYm(ym);   // v0.8 归一：仅東庚麻歌带等
+        if (!(key in ymByKey) && ym) ymByKey[key] = ym;
+        seq.push({ key, ch: it.ch, val: it.val || "", ym });
+      }
+      if (seq.length < 2) continue;
+      used++;
+      const idx = this.linkMode === "pair"
+        ? [...seq.keys()]
+        : null;
+      const linksOf = this.linkMode === "pair"
+        ? (a, b) => true
+        : (a, b) => b === a + 1;               // 顺次：只连相邻
+      for (let a = 0; a < seq.length; a++){
+        for (let b = a + 1; b < seq.length; b++){
+          if (!linksOf(a, b)) continue;
+          const ka = seq[a].key + "\t" + seq[b].key;
+          pair.set(ka, (pair.get(ka) || 0) + 1);
+        }
+      }
+    }
+    if (!pair.size){
+      toast("没有可用的韵段（每段至少两个不同节点，当前算法：" +
+        (this.linkMode === "seq" ? "顺次连接" : "两两连接") + "）");
+      return false;
+    }
+    this.nodes = [];
+    this.links = [];
+    const byKey = {};
+    const nodeOf = (key, ch, val) => {
+      if (!byKey[key]){
+        const n = { key, ch, val, ym: ymByKey[key] || "",
+                    x: 0, y: 0, vx: 0, vy: 0,
+                    freq: 0, fs: 20, fixed: false };
+        byKey[key] = n;
+        this.nodes.push(n);
+      }
+      return byKey[key];
+    };
+    pair.forEach((w, key) => {
+      const parts = key.split("\t");
+      const na = nodeOf(parts[0], parts[0].split("·")[0], parts[0].split("·")[1] || "");
+      const nb = nodeOf(parts[1], parts[1].split("·")[0], parts[1].split("·")[1] || "");
+      na.freq += w;
+      nb.freq += w;
+      this.links.push({ a: na, b: nb, w });
+    });
+    this.finalize();
+    toast("已按 " + used + " 个韵段生成：" + this.nodes.length + " 节点 · " +
+          this.links.length + " 边（" +
+          (this.linkMode === "seq" ? "顺次连接" : "两两连接") +
+          (this.mergeSame ? " · 同字异音合并" : " · 同字异音分字") + "）");
+    return true;
+  },
+
+  /* 来源1（推荐）：页1当前处理结果（含读音）。
+     v0.6：走 P1.exportSegs()——自动遵循页1筛选（显示=导出），
+     多音字带选定读音的韵目，页2着色/分组可直接用 */
+  buildFromP1(){
+    if (typeof P1 === "undefined" || !P1.state || !P1.state.results ||
+        !P1.state.results.length){
+      toast("页1还没有处理结果：请先到页1「开始处理」");
+      return false;
+    }
+    this.src = "p1";
+    const segs = P1.exportSegs();
+    if (!segs.length){
+      toast("页1当前筛选下没有韵段（可到页1把筛选改回「全部」）");
+      return false;
+    }
+    return this.buildFromSegs(segs, P1.exportSegsMeta());
+  },
+
+  /* 来源2：粘贴文本 → 每行一个韵段（带制表符取最后一列） */
+  segmentsFromText(text){
+    const segs = [];
+    for (const raw of text.split(/\r\n|\r|\n/)){
+      const line = raw.trim();
+      if (!line) continue;
+      const parts = line.split("\t");
+      segs.push(parts[parts.length - 1]);
+    }
+    return segs;
+  },
+
+  buildFromPaste(){
+    const text = document.getElementById("p2-paste").value;
+    if (!text.trim()){ toast("请先粘贴韵段（每行一个韵段）"); return false; }
+    this.src = "paste";
+    const segs = this.segmentsFromText(text).map(line => this.parseLineTokens(line));
+    return this.buildFromSegs(segs);
+  },
+
+  /* 行 → [{ch, val}]：识别「字[判定值]」读音标识（页1复制输出带）；无标识 val="" */
+  parseLineTokens(line){
+    const out = [];
+    const re = /([\u3400-\u9fff\uf900-\ufaff])(?:\[([^\[\]]*)\])?/g;
+    let m;
+    while ((m = re.exec(line))){
+      out.push({ ch: m[1], val: m[2] || "" });
+    }
+    return out;
+  },
+
+  /* 来源3（已废弃共现表）：分组算法——球形 k-means（余弦距离），
+     参考 MATLAB rhyme_network.m：kmeans(共现矩阵行向量, k, 'Distance','cosine','Replicates',5) */
+  /* 分组：球形 k-means（余弦距离），支持任意节点子集（岛内细分用） */
+  kmeansOn(subNodes, k){
+    const N = subNodes;
+    const n = N.length;
+    if (k < 2 || n <= k) return N.map((_, i) => i + 1);
+    const keySet = new Set(N.map(x => x.key));
+    const idx = new Map(N.map((x, i) => [x.key, i]));
+    const vec = N.map(() => new Map());
+    this.links.forEach(L => {
+      if (!keySet.has(L.a.key) || !keySet.has(L.b.key)) return;
+      const i = idx.get(L.a.key), j = idx.get(L.b.key);
+      vec[i].set(j, (vec[i].get(j) || 0) + L.w);
+      vec[j].set(i, (vec[j].get(i) || 0) + L.w);
+    });
+    const dot = (a, b) => {
+      const [x, y] = a.size < b.size ? [a, b] : [b, a];
+      let s = 0;
+      x.forEach((w, i) => { const w2 = y.get(i); if (w2) s += w * w2; });
+      return s;
+    };
+    const norm = m => Math.sqrt(dot(m, m)) || 1e-12;
+    const cosSim = (a, b) => dot(a, b) / (norm(a) * norm(b));
+
+    let best = null, bestInertia = Infinity;
+    for (let rep = 0; rep < 5; rep++){
+      /* k-means++ 式选心 */
+      const centers = [vec[Math.floor(Math.random() * n)]];
+      while (centers.length < k){
+        let pickIdx = -1, pickD = -1;
+        for (let i = 0; i < n; i++){
+          let d = 1;
+          centers.forEach(c => { const s = cosSim(vec[i], c); if (1 - s < d) d = 1 - s; });
+          if (d > pickD){ pickD = d; pickIdx = i; }
+        }
+        if (pickIdx < 0) break;
+        centers.push(vec[pickIdx]);
+      }
+      let labels = new Array(n).fill(0), inertia = 0;
+      for (let iter = 0; iter < 30; iter++){
+        let changed = false;
+        inertia = 0;
+        for (let i = 0; i < n; i++){
+          let bi = 0, bs = -2;
+          centers.forEach((c, ci) => {
+            const s = cosSim(vec[i], c);
+            if (s > bs){ bs = s; bi = ci; }
+          });
+          inertia += 1 - bs;
+          if (labels[i] !== bi) changed = true;
+          labels[i] = bi;
+        }
+        const sums = centers.map(() => new Map());
+        const cnts = centers.map(() => 0);
+        labels.forEach((ci, i) => {
+          vec[i].forEach((w, j) => sums[ci].set(j, (sums[ci].get(j) || 0) + w));
+          cnts[ci]++;
+        });
+        for (let ci = 0; ci < k; ci++){
+          if (cnts[ci] === 0){
+            centers[ci] = vec[Math.floor(Math.random() * n)];
+            continue;
+          }
+          const c = sums[ci], nm = norm(c);
+          const normed = new Map();
+          c.forEach((w, i) => normed.set(i, w / nm));
+          centers[ci] = normed;
+        }
+        if (!changed) break;
+      }
+      if (inertia < bestInertia){ bestInertia = inertia; best = labels.slice(); }
+    }
+    return best.map(x => x + 1);
+  },
+
+  kmeansGroup(k){ return this.kmeansOn(this.nodes, k); },
+
+  /* 连通分量：key -> 分量号（视觉岛，不相连的组各自成一岛） */
+  components(){
+    const adj = new Map();
+    this.nodes.forEach(n => adj.set(n.key, []));
+    this.links.forEach(L => {
+      adj.get(L.a.key).push(L.b.key);
+      adj.get(L.b.key).push(L.a.key);
+    });
+    const comp = new Map();
+    let cid = 0;
+    this.nodes.forEach(n => {
+      if (comp.has(n.key)) return;
+      cid++;
+      const st = [n.key];
+      comp.set(n.key, cid);
+      while (st.length){
+        const k = st.pop();
+        adj.get(k).forEach(kk => {
+          if (!comp.has(kk)){ comp.set(kk, cid); st.push(kk); }
+        });
+      }
+    });
+    return comp;
+  },
+
+  /* ---------- 分裂式分组：反复按割点分割 ----------
+     用户描述：某点左侧连一群、右侧连一群，两群之间无连——找这种割点分割。
+     每轮选「分割最平衡」的割点（移除后各块尽量大），割点自成一小组；
+     重复直到组数达到设定值（聚类数）或无割点可分。 */
+  visualGroups(){
+    let groups = [];
+    const comp = this.components();
+    const members = {};
+    this.nodes.forEach(n => {
+      const c = comp.get(n.key);
+      (members[c] = members[c] || []).push(n);
+    });
+    Object.keys(members).forEach(c => groups.push(members[c]));
+    groups.sort((a, b) => b.length - a.length);
+
+    const wadj = new Map();
+    this.nodes.forEach(n => wadj.set(n.key, new Map()));
+    this.links.forEach(L => {
+      wadj.get(L.a.key).set(L.b.key, L.w);
+      wadj.get(L.b.key).set(L.a.key, L.w);
+    });
+
+    const target = Math.max(1, Math.min(this.k, this.nodes.length));
+    while (groups.length < target){
+      /* 在所有组中寻找「割点分割最平衡」者：
+         链式结构的割点移除后只会分出单字小块（得分低），
+         大聚类的割点两侧都是成块的（得分高）——自动优先分割大聚类 */
+      let best = null;
+      for (let gi = 0; gi < groups.length; gi++){
+        const g = groups[gi];
+        if (g.length < 3) continue;
+        const res = this.articulationSplit(g, wadj);
+        if (!res) continue;
+        const mn = Math.min(...res.map(p => p.length));
+        const mx = Math.max(...res.map(p => p.length));
+        const score = mn * 10000 + mx;
+        if (!best || score > best.score) best = { gi, res, score, mn };
+      }
+      if (!best || best.mn < 2) break;         // 只剩链式割点（分出单字）→ 停止
+      groups.splice(best.gi, 1);
+      groups.push(...best.res);
+    }
+    groups.sort((a, b) => b.length - a.length);
+    return groups;
+  },
+
+  /* 在 nodes 的子图上找割点并按最优割点分割。返回 null = 无割点。 */
+  articulationSplit(nodes, wadj){
+    const keySet = new Set(nodes.map(n => n.key));
+    const idx = new Map(nodes.map((n, i) => [n.key, i]));
+    const gadj = nodes.map(() => []);
+    nodes.forEach((n, i) => {
+      wadj.get(n.key).forEach((w, kk) => {
+        if (keySet.has(kk)) gadj[i].push(idx.get(kk));
+      });
+    });
+    /* Tarjan 割点（迭代式，防深递归） */
+    const disc = new Array(nodes.length).fill(-1);
+    const low = new Array(nodes.length).fill(0);
+    const isArt = new Array(nodes.length).fill(false);
+    let timer = 0;
+    for (let root = 0; root < nodes.length; root++){
+      if (disc[root] !== -1) continue;
+      const st = [[root, -1, 0]];
+      disc[root] = low[root] = timer++;
+      let rootChildren = 0;
+      while (st.length){
+        const fr = st[st.length - 1];
+        const u = fr[0];
+        if (fr[2] < gadj[u].length){
+          const v = gadj[u][fr[2]++];
+          if (v === fr[1]) continue;
+          if (disc[v] !== -1){ low[u] = Math.min(low[u], disc[v]); }
+          else {
+            if (u === root) rootChildren++;
+            disc[v] = low[v] = timer++;
+            st.push([v, u, 0]);
+          }
+        } else {
+          st.pop();
+          if (st.length){
+            const p = fr[1];
+            low[p] = Math.min(low[p], low[u]);
+            if (p === root){
+              if (rootChildren > 1) isArt[root] = true;
+            } else if (low[u] >= disc[p]){
+              isArt[p] = true;
+            }
+          }
+        }
+      }
+    }
+    const arts = [];
+    for (let i = 0; i < nodes.length; i++) if (isArt[i]) arts.push(i);
+    if (!arts.length) return null;
+    /* 选割点：移除后各连通块尽量大（分割最平衡） */
+    let best = null;
+    for (const a of arts){
+      const rest = nodes.filter((_, i) => i !== a);
+      const rset = new Set(rest.map(n => n.key));
+      const ridx = new Map(rest.map((n, i) => [n.key, i]));
+      const radj = rest.map(() => []);
+      rest.forEach((n, i) => {
+        wadj.get(n.key).forEach((w, kk) => {
+          if (rset.has(kk)) radj[i].push(ridx.get(kk));
+        });
+      });
+      const comp = new Array(rest.length).fill(-1);
+      let nc = 0;
+      for (let i = 0; i < rest.length; i++){
+        if (comp[i] !== -1) continue;
+        nc++;
+        const st = [i];
+        comp[i] = nc;
+        while (st.length){
+          const u = st.pop();
+          for (const v of radj[u]) if (comp[v] === -1){ comp[v] = nc; st.push(v); }
+        }
+      }
+      const sizes = new Array(nc + 1).fill(0);
+      rest.forEach((n, i) => sizes[comp[i]]++);
+      const score = Math.min(...sizes.slice(1)) * 1000 + Math.max(...sizes.slice(1));
+      if (!best || score > best.score) best = { a, rest, comp, nc, score, ridx };
+    }
+    if (!best) return null;
+    /* 分量号 -> 节点数组（v0.6 修复：此前 byComp 未定义，割点分割会报错） */
+    const byComp = {};
+    best.rest.forEach((n, i) => {
+      (byComp[best.comp[i]] = byComp[best.comp[i]] || []).push(n);
+    });
+    best.byComp = byComp;
+    /* 割点不单独成组：随连接更强的一侧（边权和） */
+    const akey = nodes[best.a].key;
+    const wTo = new Array(best.nc + 1).fill(0);
+    wadj.get(akey).forEach((w, kk) => {
+      const ri = best.ridx.get(kk);
+      if (ri !== undefined) wTo[best.comp[ri]] += w;
+    });
+    let home = 1;
+    for (let c = 2; c <= best.nc; c++)
+      if (wTo[c] > wTo[home]) home = c;
+    const out = [];
+    for (let c = 1; c <= best.nc; c++){
+      const piece = best.byComp[c] || [];
+      if (c === home) piece.push(nodes[best.a]);   // 割点并入强侧
+      if (piece.length) out.push(piece);
+    }
+    return out;
+  },
+
+  async importFile(file){
+    const buf = await file.arrayBuffer();
+    let text, enc = "UTF-8";
+    try{
+      text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    }catch(e){
+      text = new TextDecoder("gbk").decode(buf);
+      enc = "GBK";
+    }
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    document.getElementById("p2-paste").value = text;
+    toast("已导入 " + file.name + "（" + enc + "），点击「生成图形」");
+  },
+
+  /* ---- 示例韵段（默认数据）：载入并直接绘制 ---- */
+  async loadExample(build){
+    try{
+      const res = await fetch(this.EXAMPLE2, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      document.getElementById("p2-paste").value = text;   // 同步填入粘贴框，便于手动重生成
+      if (build){
+        this.buildFromPaste();   // 统一走粘贴通道（内部完成 字→{ch,val} 映射）
+      }
+    }catch(e){
+      if (build) toast("示例韵段载入失败：" + humanFetchError(e));
+    }
+  },
+
+  /* ---- 导出：图片（白底 PNG）与力关联数据（Excel 双表） ---- */
+  exportPNG(){
+    if (!this.nodes.length){ toast("当前没有图形数据"); return; }
+    const c = document.createElement("canvas");
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    const cx = c.getContext("2d");
+    cx.fillStyle = "#ffffff";
+    cx.fillRect(0, 0, c.width, c.height);
+    cx.drawImage(this.canvas, 0, 0);
+    const a = document.createElement("a");
+    a.href = c.toDataURL("image/png");
+    a.download = "韵脚力导向图_" + stamp() + ".png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast("已导出图片（PNG，白底）");
+  },
+
+  /* 力关联数据导出（v0.8 改 .xlsx；按着色模式区分）：
+     - 按聚类：节点表含 聚类组/组大小（单字改组后的结果）；
+     - 按韵母组：节点表含 韵部(韻)/攝/韵母/韵母组（含单字改组），无聚类信息；
+     - 不着色：无分组/韵母相关信息；
+     连接明细表恒有。 */
+  exportData(){
+    if (!this.nodes.length){ toast("当前没有图形数据"); return; }
+    const adj = new Map();
+    this.nodes.forEach(n => adj.set(n.key, []));
+    this.links.forEach(L => {
+      adj.get(L.a.key).push({ n: L.b, w: L.w });
+      adj.get(L.b.key).push({ n: L.a, w: L.w });
+    });
+    const disp = n => (n.val ? n.ch + "〔" + n.val + "〕" : n.ch);
+    const nbOf = n => adj.get(n.key).slice().sort((a, b) => b.w - a.w)
+      .map(e => disp(e.n) + ":" + e.w).join("、");
+
+    let nodeRows, sheetName;
+    if (this.colorMode === "cluster"){
+      /* 聚类：割点分割 + 手动挪组后的分组 */
+      const groups = this.clusterGroups();
+      const gOf = new Map();
+      groups.forEach((g, gi) => g.forEach(n => gOf.set(n.key, gi)));
+      sheetName = "节点分组";
+      nodeRows = [["字", "读音", "韵母", "聚类组", "组大小", "频率",
+        "直接相连（字:次数）"]];
+      [...this.nodes].sort((a, b) =>
+        (gOf.get(a.key) - gOf.get(b.key)) || (b.freq - a.freq)).forEach(n => {
+        nodeRows.push([disp(n), n.val || "", this.yunmuOf(n),
+          gOf.get(n.key) + 1, groups[gOf.get(n.key)].length, n.freq, nbOf(n)]);
+      });
+    } else if (this.colorMode === "yunmugroup"){
+      /* 韵母组：韵部(韻)/攝/韵母/韵母组（含单字改组），无聚类信息 */
+      if (!this.yunmu1) this.buildYunmuMap();
+      if (!this.yunmuGroups) this.buildYunmuGroups();
+      const gOf = this._yunmuGOf || (() => {
+        const t = {};
+        this.yunmuGroups.forEach((g, gi) => g.items.forEach(y => { t[y] = gi; }));
+        return t;
+      })();
+      const grpName = n => {
+        const man = this.manualGroup.yunmu[n.key];
+        if (man !== undefined &&
+            this.yunmuGroups.some(g => g.name === man)) return man;
+        const y = this.yunmuOf(n);
+        return (y && gOf[y] !== undefined &&
+                this.yunmuGroups[gOf[y]]) ? this.yunmuGroups[gOf[y]].name : "（未分组）";
+      };
+      sheetName = "节点分组";
+      nodeRows = [["字", "读音", "韵部", "摄", "韵母", "韵母组", "频率",
+        "直接相连（字:次数）"]];
+      [...this.nodes].sort((a, b) =>
+        (grpName(a) < grpName(b) ? -1 : grpName(a) > grpName(b) ? 1 : 0) ||
+        (b.freq - a.freq)).forEach(n => {
+        const y = this.yunmuOf(n);
+        nodeRows.push([disp(n), n.val || "", y ? y[0] : "",
+          y ? this.sheOfYunmu(y) : "", y, grpName(n), n.freq, nbOf(n)]);
+      });
+    } else {
+      /* 不着色：不含分组/韵母相关信息 */
+      sheetName = "节点表";
+      nodeRows = [["字", "读音", "频率", "直接相连（字:次数）"]];
+      [...this.nodes].sort((a, b) => b.freq - a.freq).forEach(n => {
+        nodeRows.push([disp(n), n.val || "", n.freq, nbOf(n)]);
+      });
+    }
+    const linkRows = [["字A", "字B", "相押次数"]];
+    this.links.slice().sort((a, b) => b.w - a.w).forEach(L => {
+      linkRows.push([disp(L.a), disp(L.b), L.w]);
+    });
+    downloadFile("力关联数据_" + stamp() + ".xlsx",
+      makeXlsx([{ name: sheetName, rows: nodeRows },
+                { name: "连接明细", rows: linkRows }]));
+    toast("已导出关联数据（.xlsx；" +
+      (this.colorMode === "cluster" ? "聚类分组" :
+       this.colorMode === "yunmugroup" ? "韵部与韵母组" : "节点表") +
+      " + 连接明细）");
+  },
+
+  /* ---------- 离散取色（v0.10）：OKLCH 感知均匀空间贪心分配 ----------
+     第 1 色随机起始（_hueSeed，重新生成图形时重置→颜色不固定）；
+     色相上逐度扫描取「与已用色最小角距」最大者（OKLCH 色相符合人眼感知，
+     比 HSV 均匀）；明度/彩度按序交替增加第二维区分；
+     色相挤满（最小角距 < 40°）后改为明度交替为主。输出 sRGB。 */
+  disperseColors(n){
+    if (this._hueSeed === undefined) this._hueSeed = Math.random() * 360;
+    const pts = [{ L: 0.58, C: 0.13, H: ((this._hueSeed % 360) + 360) % 360 }];
+    const LC = [[0.58, 0.13], [0.70, 0.11], [0.46, 0.12]];   // 明度/彩度交替序列
+    while (pts.length < n){
+      let best = 0, bestD = -1;
+      for (let h = 0; h < 360; h++){
+        let d = 360;
+        for (const p of pts){
+          const dh = Math.abs(p.H - h);
+          d = Math.min(d, dh, 360 - dh);
+        }
+        if (d > bestD){ bestD = d; best = h; }
+      }
+      const i = pts.length;
+      const [L, C] = (bestD < 40) ? LC[i % 3] : LC[0];   // 挤满后靠明度区分
+      pts.push({ L, C, H: best });
+    }
+    return pts.slice(0, Math.max(1, n)).map(p => this.oklchToCss(p.L, p.C, p.H));
+  },
+
+  /* OKLCH → sRGB css()（Björn Ottosson 标准转换矩阵；超界裁剪） */
+  oklchToCss(L, C, H){
+    const rad = H * Math.PI / 180;
+    const a = C * Math.cos(rad), b = C * Math.sin(rad);
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    const lin = [
+      +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    ];
+    const gam = c => {
+      c = Math.min(1, Math.max(0, c));
+      return Math.round((c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255);
+    };
+    return "rgb(" + gam(lin[0]) + "," + gam(lin[1]) + "," + gam(lin[2]) + ")";
+  },
+
+  /* 节点的切韵韵目：节点自带（页1读音/粘贴标识解析所得）优先，
+     回退判定表映射（分字用 字·判定值，合并用 字首韵） */
+  yunmuOf(n){
+    return n.ym || (this.yunmu1 ? this.yunmu1[n.ch] : "") ||
+      (!this.mergeSame && this.yunmu2 ? this.yunmu2[n.key] : "") || "";
+  },
+
+  /* ---------- 聚类分组（v0.7）：自动割点分割 + 单字手动挪组 ----------
+     manualGroup.cluster: key -> 参照字 key（该字跟随参照字所在组）；
+     着色与导出共用同一结果（导出即所见）。 */
+  clusterGroups(){
+    const groups = this.visualGroups();
+    const gOf = new Map();
+    groups.forEach((g, gi) => g.forEach(n => gOf.set(n.key, gi)));
+    Object.keys(this.manualGroup.cluster).forEach(k => {
+      const ref = this.manualGroup.cluster[k];
+      const gi = gOf.get(ref);
+      if (gi === undefined) return;                 // 参照字不在图中：忽略
+      const cur = gOf.get(k);
+      if (cur === gi) return;
+      const node = this.nodes.find(n => n.key === k);
+      if (!node) return;
+      if (cur !== undefined){
+        const i = groups[cur].indexOf(node);
+        if (i >= 0) groups[cur].splice(i, 1);
+      }
+      groups[gi].push(node);
+      gOf.set(k, gi);
+    });
+    return groups;
+  },
+
+  /* 聚类组显示名（v0.9）：用户改名（manualNames，锚=组首字key）优先，
+     否则默认「组N（M字）」 */
+  clusterGroupName(g, gi){
+    const custom = g.length && this.manualNames[g[0].key];
+    return custom ? custom : "组" + (gi + 1) + "（" + g.length + "字）";
+  },
+
+  /* ---------- 着色：不着色(默认) / 按聚类 / 按切韵韵母组 ---------- */
+  applyColors(){
+    this.colorMap = {};
+    this.groupColors = {};
+    if (this.colorMode === "cluster"){
+      /* 割点分割（含手动挪组）后各组离散取色 */
+      const groups = this.clusterGroups();
+      this._clusterGroups = groups;   // 单字改色下拉复用
+      const cols = this.disperseColors(groups.length);
+      groups.forEach((g, gi) => {
+        g.forEach(n => { this.colorMap[n.key] = cols[gi]; });
+        this.groupColors[this.clusterGroupName(g, gi)] = cols[gi];
+      });
+    } else if (this.colorMode === "yunmugroup"){
+      /* 按切韵韵母组着色：韵母=韻+等（东一/东三不同韵母）；
+         分组面板决定 韵母 → 组 → 颜色；manualGroup.yunmu 单字覆盖；未分组不着色 */
+      if (!this.yunmu1) this.buildYunmuMap();
+      if (!this.yunmuGroups) this.buildYunmuGroups();
+      const gOf = {};
+      this.yunmuGroups.forEach((g, gi) => {
+        g.items.forEach(y => { gOf[y] = gi; });
+      });
+      const cols = this.disperseColors(this.yunmuGroups.length);
+      this._yunmuGOf = gOf;                 // 导出「韵母组」列复用
+      this.nodes.forEach(n => {
+        let gi;
+        const man = this.manualGroup.yunmu[n.key];
+        if (man !== undefined){
+          const mi = this.yunmuGroups.findIndex(g => g.name === man);
+          if (mi >= 0) gi = mi;
+        }
+        if (gi === undefined){
+          const y = this.yunmuOf(n);
+          if (!y || !(y in gOf)) return;
+          gi = gOf[y];
+        }
+        this.colorMap[n.key] = cols[gi];
+      });
+      this.yunmuGroups.forEach((g, gi) => {
+        if (g.items.length) this.groupColors[g.name] = cols[gi];
+      });
+    } else {
+      /* 默认不着色：统一墨色 */
+    }
+  },
+
+  /* 字 → 切韵韵母（v0.8 归一：仅東庚麻歌带切韵等，其余纯韵目）；
+     韵母切韵序按中古音韵地位表行序 */
+  buildYunmuMap(){
+    const d1 = DataHub.get("中古韵字判定表.csv");
+    const m1 = {}, m2 = {};
+    ((d1 && d1.objects) || []).forEach(o => {
+      const ch = o["字"];
+      const y = this.normYm((o["韻"] || "") + (o["等"] || ""));
+      if (!ch || !o["韻"]) return;
+      if (!(ch in m1)) m1[ch] = y;
+      const k2 = ch + "·" + (o["判定值"] || "");
+      if (!(k2 in m2)) m2[k2] = y;
+    });
+    const order = [], seen = new Set();
+    const d2 = DataHub.get("中古音韵地位表.csv");
+    ((d2 && d2.objects) || []).forEach(o => {
+      const y = this.normYm((o["韻"] || "") + (o["等"] || ""));
+      if (!o["韻"] || seen.has(y)) return;
+      seen.add(y);
+      order.push(y);
+    });
+    this.yunmu1 = m1;
+    this.yunmu2 = m2;
+    this.yunmuOrder = order;
+  },
+
+  /* 韵目 → 摄（TshetUinh 拓展音韻屬性·韻到攝，内置） */
+  YUNMU2SHE: {
+    通: "東冬鍾", 江: "江", 止: "支脂之微", 遇: "魚虞模",
+    蟹: "齊佳皆灰咍祭泰夬廢", 臻: "真臻文殷魂痕", 山: "元寒刪山先仙",
+    效: "蕭宵肴豪", 果: "歌", 假: "麻", 宕: "陽唐", 梗: "庚耕清青",
+    曾: "蒸登", 流: "尤侯幽", 深: "侵", 咸: "覃談鹽添咸銜嚴凡",
+  },
+  sheOfYunmu(ym){          // 韵母（韻+等）→ 摄（按韵目）
+    const m = (this.sheMap = this.sheMap || (() => {
+      const t = {};
+      Object.keys(this.YUNMU2SHE).forEach(she =>
+        this.YUNMU2SHE[she].split("").forEach(y => { t[y] = she; }));
+      return t;
+    })());
+    return m[ym[0]] || "";
+  },
+
+  /* ---- 韵母分组（按切韵韵母组着色）：默认组框全空，由用户拖拽或一键分组 ---- */
+  buildYunmuGroups(){
+    let groups = [];
+    const d = DataHub.get("P2_韵母分组.csv");
+    if (d && d.objects && d.objects.length){
+      const byG = {};
+      const order = [];
+      d.objects.forEach(o => {
+        const g = (o["组名"] || "").trim(), y = (o["韵母"] || "").trim();
+        if (!y) return;
+        if (!(g in byG)){ byG[g] = []; order.push(g); }
+        byG[g].push(y);
+      });
+      if (order.length) groups = order.map(g => ({ name: g, items: byG[g] }));
+    }
+    this.yunmuGroups = groups;
+  },
+
+  /* 一键按摄分组（16 摄，摄→韵目按 TshetUinh 韻到攝；mergeClose=true 时
+     江宕/止蟹/梗曾各自合并）。只保留当前图形涉及到的韵母（未涉及的不显示）。 */
+  presetSheGroups(mergeClose){
+    if (!this.yunmu1) this.buildYunmuMap();
+    const involved = new Set();
+    if (this.nodes.length){
+      this.nodes.forEach(n => {
+        const y = this.yunmuOf(n);
+        if (y) involved.add(y);
+      });
+    }
+    let groups = Object.keys(this.YUNMU2SHE).map(she =>
+      ({ name: she, items: this.YUNMU2SHE[she].split("").flatMap(y => {
+          const dengs = this.NORM_YM_DENG[y];       // v0.8 归一：多等韵带等
+          return dengs ? dengs.split("").map(d => y + d) : [y];
+        }) }));
+    if (mergeClose){
+      const merge = (a, b, name) => {
+        const ga = groups.find(g => g.name === a);
+        const gb = groups.find(g => g.name === b);
+        if (ga && gb){
+          ga.items = ga.items.concat(gb.items);
+          ga.name = name;
+          groups = groups.filter(g => g !== gb);
+        }
+      };
+      merge("江", "宕", "江宕");
+      merge("止", "蟹", "止蟹");
+      merge("梗", "曾", "梗曾");
+    }
+    /* 只保留当前图形涉及到的韵母（未涉及的不显示） */
+    if (involved.size){
+      groups.forEach(g => { g.items = g.items.filter(y => involved.has(y)); });
+    }
+    this.yunmuGroups = groups;
+  },
+
+  /* 韵母池 = 当前图形涉及到的韵母中未分组者，按切韵顺序排列 */
+  unassignedYunmu(){
+    const assigned = new Set();
+    (this.yunmuGroups || []).forEach(g => g.items.forEach(y => assigned.add(y)));
+    if (!this.yunmu1) this.buildYunmuMap();
+    const involved = new Set();
+    this.nodes.forEach(n => {
+      const y = this.yunmuOf(n);
+      if (y) involved.add(y);
+    });
+    const order = this.yunmuOrder || [];
+    const inOrder = order.filter(y => involved.has(y) && !assigned.has(y));
+    const rest = [...involved].filter(y => !assigned.has(y) && !order.includes(y))
+                              .sort();
+    return inOrder.concat(rest);
+  },
+
+  renderYunmuGroups(){
+    const host = document.getElementById("p2-groups");
+    const pool = document.getElementById("p2-pool");
+    if (!host || !pool) return;
+    if (!this.yunmuGroups) this.buildYunmuGroups();
+    const chip = (y, from) =>
+      '<span class="chip" draggable="true" data-y="' + esc(y) +
+      '" data-from="' + from + '">' + esc(y) + '</span>';
+    host.innerHTML = this.yunmuGroups.map((g, gi) =>
+      '<div class="gbox" data-g="' + gi + '">' +
+      '<div class="ghead"><input class="gname" data-gi="' + gi +
+      '" value="' + esc(g.name) + '">' +
+      '<button class="gdel" data-gi="' + gi + '" title="删除该组">✕</button></div>' +
+      '<div class="gitems">' + g.items.map(y => chip(y, String(gi))).join("") +
+      '</div></div>').join("");
+    const un = this.unassignedYunmu();
+    pool.innerHTML = '<div class="gbox pool" data-g="-1">' +
+      '<div class="ghead">未分组韵母（' + un.length + '）</div>' +
+      '<div class="gitems">' + un.map(y => chip(y, "-1")).join("") + '</div></div>';
+  },
+
+  moveYunmu(y, from, to){
+    if (from === to) return;
+    const groups = this.yunmuGroups;
+    if (from !== "-1"){
+      const g = groups[parseInt(from, 10)];
+      const i = g ? g.items.indexOf(y) : -1;
+      if (i < 0) return;
+      g.items.splice(i, 1);
+    }
+    if (to !== "-1"){
+      const g = groups[parseInt(to, 10)];
+      if (g) g.items.push(y);
+    }
+    this.renderYunmuGroups();
+    this.applyColors();
+    this.updateStatLegend();
+    this.wake();
+  },
+
+  /* ---------- 公共收尾：着色 → 布局 → 统计/图例 → 启动模拟 ---------- */
+  finalize(){
+    this.applyColors();
+    /* 韵母组模式下刷新韵母池（反映当前图形涉及的韵母） */
+    if (this.colorMode === "yunmugroup") this.renderYunmuGroups();
+
+    /* 邻接表：用于区分已连/未连节点对（未连者强排斥） */
+    this.nodes.forEach(n => { n.adj = new Set(); });
+    this.links.forEach(L => {
+      L.a.adj.add(L.b);
+      L.b.adj.add(L.a);
+    });
+
+    this.updateStatLegend();
+    this.relayout();
+  },
+
+  updateStatLegend(){
+    const srcName = this.src === "p1" ? "页1结果"
+      : this.src === "paste" ? "粘贴/TXT" : "数据表";
+    const modeName = this.colorMode === "cluster" ? "按分割聚类"
+      : this.colorMode === "yunmugroup" ? "按切韵韵母组" : "不着色";
+    const stat = document.getElementById("p2-stat");
+    if (stat) stat.textContent = this.nodes.length + " 节点 · " +
+      this.links.length + " 边（频率 = 节点各边相押次数之和） · 来源：" + srcName +
+      " · " + (this.linkMode === "seq" ? "顺次连接" : "两两连接") +
+      " · 同字异音" + (this.mergeSame ? "合并" : "分字") +
+      " · 着色：" + modeName;
+    const lg = document.getElementById("p2-legend");
+    if (lg){
+      const gs = Object.keys(this.groupColors);
+      lg.innerHTML = gs.length
+        ? "图例：" + gs.map(g => '<span class="jch"><span class="jchar" style="color:' +
+            esc(this.groupColors[g]) + '">●</span>' + esc(g) + '</span>').join(" ")
+        : "";
+    }
+    /* 单字改色的组色下拉（v0.7 按模式）：
+       聚类=组列表（value=组内参照字 key，显示名含用户改名）；韵母组=组名 */
+    const mc = document.getElementById("p2-mc-color");
+    if (mc){
+      let opts = "", dis = true;
+      if (this.colorMode === "cluster"){
+        const groups = this._clusterGroups || [];
+        if (groups.length){
+          dis = false;
+          opts = groups.map((g, gi) =>
+            '<option value="' + esc(g[0] ? g[0].key : "") + '">' +
+            esc(this.clusterGroupName(g, gi)) + '</option>').join("");
+        }
+      } else if (this.colorMode === "yunmugroup"){
+        const gs = (this.yunmuGroups || []).filter(g => g.items.length);
+        if (gs.length){
+          dis = false;
+          opts = gs.map(g => '<option value="' + esc(g.name) + '">' +
+            esc(g.name) + '（' + g.items.length + ' 韵母）</option>').join("");
+        }
+      }
+      mc.innerHTML = opts || '<option value="">（请先选择着色模式）</option>';
+      mc.disabled = dis;
+    }
+    /* v0.9 聚类组名编辑行（仅按聚类着色时显示；锚=组首字，随组走） */
+    const lgHost = lg ? lg.parentNode : null;
+    if (lgHost){
+      let gne = document.getElementById("p2-gnames-row");
+      if (this.colorMode === "cluster" && (this._clusterGroups || []).length){
+        if (!gne){
+          gne = document.createElement("div");
+          gne.id = "p2-gnames-row";
+          gne.className = "opt-row";
+          lgHost.insertBefore(gne, lg.nextSibling);
+          gne.addEventListener("change", ev => {
+            const ref = ev.target.dataset && ev.target.dataset.gref;
+            if (ref === undefined) return;
+            const v = ev.target.value.trim();
+            if (v) P2Graph.manualNames[ref] = v;
+            else delete P2Graph.manualNames[ref];
+            P2Graph.applyColors();
+            P2Graph.updateStatLegend();
+            P2Graph.wake();
+          });
+        }
+        gne.style.display = "";
+        gne.innerHTML = "<span>聚类组名（可改）：</span>" +
+          this._clusterGroups.map((g, gi) =>
+            '<input data-gref="' + esc(g[0] ? g[0].key : "") + '" value="' +
+            esc(this.clusterGroupName(g, gi)) +
+            '" style="width:110px">').join(" ");
+      } else if (gne) gne.style.display = "none";
+    }
+  },
+
+  relayout(){
+    /* 初始铺得更大：让全图一开始就尽量显示在画布内 */
+    const R = 16 * Math.sqrt(this.nodes.length) + 60;
+    this.nodes.forEach((n, i) => {
+      const r = R * Math.sqrt((i + 0.6) / this.nodes.length);
+      const t = i * 2.399963;
+      n.x = this.cx + r * Math.cos(t);
+      n.y = this.cy + r * Math.sin(t);
+    });
+    this.applyMode();
+    this.view = { x: 0, y: 0, k: 1 };
+    this.alpha = 1;
+    this.wake();
+  },
+
+  applyMode(){
+    const k = this.fontScale || 1;   // v0.9 整体字号缩放（两种模式通用）
+    this.nodes.forEach(n => {
+      const base = this.mode === "uniform" ? 20
+        : Math.min(36, 11 + 3.4 * Math.sqrt(n.freq));
+      n.fs = base * k;
+    });
+  },
+
+  /* ---------- 物理模拟：斥力 + 弹簧引力 + 弱向心，阻尼积分 ---------- */
+  step(){
+    const N = this.nodes, a = this.alpha;
+    for (let i = 0; i < N.length; i++){
+      const n1 = N[i];
+      for (let j = i + 1; j < N.length; j++){
+        const n2 = N[j];
+        let dx = n2.x - n1.x, dy = n2.y - n1.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 < 1){ dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1; }
+        const d = Math.sqrt(d2);
+        /* 斥力 = 倍数 × G / d²：近距离增强（防叠字）、远距离削弱（团间不排太开）；
+           未关联节点对再乘 NONLINK_BOOST */
+        const linked = n1.adj && n1.adj.has(n2);
+        let f = (linked ? 1 : this.NONLINK_BOOST) *
+                this.repelRatio * this.G / (d * d) * a;
+        /* 硬防叠字：位置直接校正一半 + 局部降速——密集区快速安定、不振荡，
+           且不拉高全局活跃度；其他区域阻尼不受影响 */
+        const minD = Math.max(n1.fs, n2.fs) * 1.15;
+        if (d < minD){
+          const push = (minD - d) * 0.5;
+          const ux = dx / d, uy = dy / d;
+          if (!n1.fixed){
+            n1.x -= ux * push * 0.5; n1.y -= uy * push * 0.5;
+            n1.vx *= 0.6; n1.vy *= 0.6;
+          }
+          if (!n2.fixed){
+            n2.x += ux * push * 0.5; n2.y += uy * push * 0.5;
+            n2.vx *= 0.6; n2.vy *= 0.6;
+          }
+          f += (minD - d) * 4 * a;
+        }
+        const fx = dx / d * f, fy = dy / d * f;
+        n1.vx -= fx; n1.vy -= fy;
+        n2.vx += fx; n2.vy += fy;
+      }
+    }
+    for (const L of this.links){
+      const n1 = L.a, n2 = L.b;
+      const dx = n2.x - n1.x, dy = n2.y - n1.y;
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const rest = Math.min(Math.max(36, 110 - L.w * 9), this.MAX_REST);
+      const ext = d - rest;   // 伸长为正(拉回)，压缩为负(推开)
+      /* 平方弹簧：拉力与伸长量平方成正比；权重只缩短边长，不再放大拉力 */
+      const f = this.SPRING * (ext * Math.abs(ext)) / 100 * a;
+      const fx = dx / d * f, fy = dy / d * f;
+      n1.vx += fx; n1.vy += fy;
+      n2.vx -= fx; n2.vy -= fy;
+    }
+    for (const n of N){
+      if (n.fixed){ n.vx = 0; n.vy = 0; continue; }
+      n.vx += (this.cx - n.x) * 0.008 * a;
+      n.vy += (this.cy - n.y) * 0.008 * a;
+      n.vx *= 0.85; n.vy *= 0.85;
+      n.x += Math.max(-24, Math.min(24, n.vx));
+      n.y += Math.max(-24, Math.min(24, n.vy));
+    }
+    this.alpha *= 0.99;
+  },
+
+  draw(){
+    const ctx = this.ctx;
+    const w = this.canvas.width / this.dpr, h = this.canvas.height / this.dpr;
+    ctx.save();
+    ctx.clearRect(0, 0, w, h);
+    ctx.translate(this.view.x, this.view.y);
+    ctx.scale(this.view.k, this.view.k);
+    ctx.strokeStyle = "#d8d2c4";
+    ctx.lineWidth = 1 / this.view.k;
+    ctx.beginPath();
+    for (const L of this.links){
+      ctx.moveTo(L.a.x, L.a.y);
+      ctx.lineTo(L.b.x, L.b.y);
+    }
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    /* 字号随缩放全量抵抗：屏幕字号基本恒定（缩小视图时字不变小） */
+    const fscale = 1 / this.view.k;
+    for (const n of this.nodes){
+      ctx.font = (n.fs * fscale) + 'px "Noto Serif SC","STZhongsong",SimSun,serif';
+      /* v0.7 单字改色=改组：颜色随组（导出同此），不再单独存字色 */
+      ctx.fillStyle = this.colorMap[n.key] || "#2c2a25";
+      ctx.fillText(n.ch, n.x, n.y);
+    }
+    ctx.restore();
+  },
+
+  wake(){
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.frame());
+  },
+  frame(){
+    this.raf = 0;
+    if (this.alpha > 0.02 || this.drag) this.step();
+    this.draw();
+    if (this.alpha > 0.02 || this.drag) this.wake();
+  },
+
+  toWorld(ev){
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: (ev.clientX - rect.left - this.view.x) / this.view.k,
+             y: (ev.clientY - rect.top - this.view.y) / this.view.k };
+  },
+  pick(p){
+    let best = null, bd = 1e9;
+    for (const n of this.nodes){
+      const d = (n.x - p.x) * (n.x - p.x) + (n.y - p.y) * (n.y - p.y);
+      if (d < n.fs * n.fs && d < bd){ best = n; bd = d; }
+    }
+    return best;
+  },
+
+  /* ---------- 交互：拖字微调 / 滚轮缩放 / 拖空白平移 ----------
+     v0.8：单击节点=选中到「单字改色」输入框（繁简都认）；双击节点=显示含该字的韵段 */
+  bindEvents(){
+    const cv = this.canvas;
+    cv.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      const rect = cv.getBoundingClientRect();
+      const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+      const k2 = Math.min(6, Math.max(0.2,
+        this.view.k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12)));
+      const r = k2 / this.view.k;
+      this.view.x = mx - (mx - this.view.x) * r;
+      this.view.y = my - (my - this.view.y) * r;
+      this.view.k = k2;
+      this.wake();
+    }, { passive: false });
+    cv.addEventListener("mousedown", ev => {
+      const p = this.toWorld(ev);
+      const n = this.pick(p);
+      this._down = n ? { x: ev.clientX, y: ev.clientY, node: n } : null;
+      this.drag = n ? { node: n }
+                    : { pan: true, sx: ev.clientX, sy: ev.clientY,
+                        vx: this.view.x, vy: this.view.y };
+      if (n){ n.fixed = true; this.alpha = Math.max(this.alpha, 0.35); }
+      ev.preventDefault();
+    });
+    window.addEventListener("mousemove", ev => {
+      if (!this.drag) return;
+      if (this.drag.pan){
+        this.view.x = this.drag.vx + (ev.clientX - this.drag.sx);
+        this.view.y = this.drag.vy + (ev.clientY - this.drag.sy);
+      } else {
+        const p = this.toWorld(ev);
+        this.drag.node.x = p.x;
+        this.drag.node.y = p.y;
+        this.alpha = Math.max(this.alpha, 0.25);
+      }
+      this.wake();
+    });
+    window.addEventListener("mouseup", ev => {
+      /* 单击（位移 < 4px）节点 → 填入单字改色输入框 */
+      if (this._down && this.drag && this.drag.node){
+        const dx = ev.clientX - this._down.x, dy = ev.clientY - this._down.y;
+        if (dx * dx + dy * dy < 16){
+          const inp = document.getElementById("p2-mc-ch");
+          if (inp){
+            inp.value = this._down.node.ch;
+            toast("已选中「" + this._down.node.ch + "」：在右侧下拉选目标组后点「设色」");
+          }
+        }
+      }
+      this._down = null;
+      if (this.drag && this.drag.node) this.drag.node.fixed = false;
+      this.drag = null;
+      this.wake();
+    });
+    /* 双击节点 → 显示包含该字的韵段 */
+    cv.addEventListener("dblclick", ev => {
+      const n = this.pick(this.toWorld(ev));
+      if (n) this.showSegPop(n);
+    });
+    /* v0.10 右击节点 → 修改多音字读音（按段/全部），改后重建并回写来源 */
+    cv.addEventListener("contextmenu", ev => {
+      ev.preventDefault();
+      const n = this.pick(this.toWorld(ev));
+      if (n) this.showCtxMenu(n, ev);
+      else this.hideCtxMenu();
+    });
+    document.addEventListener("click", ev => {
+      const m = document.getElementById("p2-ctxmenu");
+      if (m && m.style.display !== "none" && !m.contains(ev.target)) this.hideCtxMenu();
+    });
+  },
+
+  /* ---------- v0.10 右击改读音：页1/页2 互动机制 ----------
+     修改一律写回来源（页1 polyChoices / segsData），再按来源重建图形：
+     该合并的合并、该分的分；页1 侧重建后筛选自动生效（不合筛选的段
+     在页1 隐藏、exportSegs 不再输出 → 页2 图同步隐藏）。 */
+  showCtxMenu(n, ev){
+    if (typeof P1 === "undefined" || !P1.judgeMap) {
+      if (typeof P1 !== "undefined") P1.buildJudge();
+    }
+    const host = this.canvas.parentNode;
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
+    let menu = document.getElementById("p2-ctxmenu");
+    if (!menu){
+      menu = document.createElement("div");
+      menu.id = "p2-ctxmenu";
+      menu.style.cssText = "position:absolute;z-index:20;background:#fffdf6;" +
+        "border:1px solid #d8d2c4;border-radius:6px;padding:12px 14px;" +
+        "box-shadow:0 3px 14px rgba(0,0,0,.18);font-size:15px;line-height:1.8;min-width:280px";
+      host.appendChild(menu);
+    }
+    const j = (typeof P1 !== "undefined") ? P1.judgeChar(n.ch) : { candidates: [] };
+    const cands = (j.candidates || []).filter(c => c.s);
+    const rect = host.getBoundingClientRect();
+    menu.style.left = Math.min(ev.clientX - rect.left + 8, rect.width - 320) + "px";
+    menu.style.top = Math.min(ev.clientY - rect.top + 8, rect.height - 190) + "px";
+    /* 该字出现的段（含段内当前读音） */
+    const segList = (this.segsData || []).map((seg, i) => {
+      const hits = seg.filter(it => it.ch === n.ch);
+      return hits.length ? { idx: i, no: this.segsMeta[i] ? (this.segsMeta[i].no || i + 1) : i + 1,
+        cur: hits[0].val || "（无标识）" } : null;
+    }).filter(Boolean);
+    const curSegNos = segList.filter(x =>
+      segList.some(s => s.idx === x.idx)).map(x => x.no).join("、");
+    menu.innerHTML =
+      '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) +
+      '」<span class="mount-note">当前读音：' + esc(n.val || "（无标识）") +
+      "（" + curSegNos + " 段出现）</span></div>" +
+      (cands.length
+        ? '修改为：<select id="p2-ctx-read" style="min-width:220px">' +
+          cands.map(c => {
+            const lb = (typeof P1 !== "undefined") ? P1.polyOptionLabel(c) : c.s;
+            return '<option value="' + esc(c.s) + '"' +
+              (c.s === n.val || this.sToMark(c.s) === n.val ? " selected" : "") +
+              '>' + esc(lb) + '</option>';
+          }).join("") + '</select><br>' +
+          '生效范围：<label><input type="radio" name="p2-ctx-scope" value="all" checked> 所有韵段</label>' +
+          '　<label><input type="radio" name="p2-ctx-scope" value="seg"> 仅段：</label>' +
+          '<select id="p2-ctx-seg" disabled style="max-width:160px">' +
+          segList.map(x => '<option value="' + x.idx + '">段' + x.no +
+            '（当前 ' + esc(x.cur) + '）</option>').join("") + '</select>' +
+          '<div class="btn-row" style="margin-top:8px">' +
+          '<button id="p2-ctx-ok">确定修改</button>' +
+          '<button id="p2-ctx-cancel">取消</button></div>' +
+          '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏</div>'
+        : '<div class="mount-note">判定表未收录该字读音，也无异体可借音，无法修改。</div>' +
+          '<div class="btn-row"><button id="p2-ctx-cancel">关闭</button></div>');
+    menu.style.display = "";
+    /* 事件 */
+    const scopeRadios = menu.querySelectorAll('input[name="p2-ctx-scope"]');
+    const segSel = menu.querySelector("#p2-ctx-seg");
+    scopeRadios.forEach(r => r.addEventListener("change", () => {
+      segSel.disabled = menu.querySelector('input[name="p2-ctx-scope"]:checked').value !== "seg";
+    }));
+    const cancel = menu.querySelector("#p2-ctx-cancel");
+    if (cancel) cancel.onclick = () => this.hideCtxMenu();
+    const ok = menu.querySelector("#p2-ctx-ok");
+    if (ok) ok.onclick = () => {
+      const s = menu.querySelector("#p2-ctx-read").value;
+      const scope = menu.querySelector('input[name="p2-ctx-scope"]:checked').value;
+      const segIdx = segSel ? parseInt(segSel.value, 10) : -1;
+      this.applyReadingChange(n.ch, s, scope, segIdx);
+      this.hideCtxMenu();
+    };
+  },
+
+  hideCtxMenu(){
+    const m = document.getElementById("p2-ctxmenu");
+    if (m) m.style.display = "none";
+  },
+
+  /* 音韻地位串 → 读音标识（多等韵带等，与页1 markOf 同规则） */
+  sToMark(s){
+    const p = parseStatus(s || "");
+    if (!p) return "";
+    const allow = (typeof P1 !== "undefined" && P1.NORM_YM_DENG) ?
+      P1.NORM_YM_DENG[p.ym] : null;
+    return allow ? p.ym + p.dj + p.tone : p.ym + p.tone;
+  },
+
+  applyReadingChange(ch, s, scope, segIdx){
+    const mark = this.sToMark(s);
+    let n = 0;
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state.results){
+      /* 回写页1：polyChoices[key]=音韻地位串 → recompute → 重建 */
+      (this.segsData || []).forEach((seg, i) => {
+        if (scope === "seg" && i !== segIdx) return;
+        const meta = this.segsMeta[i] || {};
+        const r = P1.state.results.find(x => x.bi === meta.bi);
+        if (!r) return;
+        r.chars.forEach(c => {
+          if (c.ch === ch && c.status === "poly"){ P1.state.polyChoices[c.key] = s; n++; }
+        });
+      });
+      if (!n){ toast("页1 中未找到可改的该字读音"); return; }
+      P1.recompute();   // 页1 重渲染（筛选自动生效）
+      const segs = P1.exportSegs();
+      this.buildFromSegs(segs, P1.exportSegsMeta());
+      this.src = "p1";
+    } else {
+      /* 回写粘贴数据：改 segsData 的 val → 重建 + 写回输入框 */
+      (this.segsData || []).forEach((seg, i) => {
+        if (scope === "seg" && i !== segIdx) return;
+        seg.forEach(it => {
+          if (it.ch === ch){ it.val = mark; n++; }
+        });
+      });
+      if (!n){ toast("未找到可改的该字读音"); return; }
+      this.buildFromSegs(this.segsData, this.segsMeta);
+      const ta = document.getElementById("p2-paste");
+      if (ta){
+        ta.value = this.segsData
+          .map(seg => seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join(""))
+          .join("\n");
+      }
+    }
+    toast("已把「" + ch + "」改为 " + this.sToMark(s) + "（" + n + " 处，图已重建）");
+  },
+
+  /* 字形匹配集（v0.8 繁简都认）：字本身 + 简繁转换候选 + 异体字 */
+  matchChars(ch){
+    const set = new Set([ch]);
+    try{
+      if (typeof P1 !== "undefined"){
+        if (!P1.charMap) P1.buildS2T();
+        (P1.charMap.get(ch) || []).forEach(t => set.add(t));
+        /* 反向：图中简体、输入繁体（charMap 反查） */
+        P1.charMap.forEach((tards, s) => {
+          if (tards.includes(ch)) set.add(s);
+        });
+        if (!P1.yitiziGraph) P1.buildYitizi();
+        (P1.yitiziGraph.get(ch) || []).forEach(t => set.add(t));
+      }
+    }catch(e){ /* 数据未就绪时按字面匹配 */ }
+    return set;
+  },
+
+  /* 节点按字面匹配（繁简/异体互认） */
+  nodesOfChar(ch){
+    const set = this.matchChars(ch);
+    return this.nodes.filter(n => set.has(n.ch));
+  },
+
+  /* v0.8：双击节点 → 浮层显示包含该字的韵段 */
+  showSegPop(n){
+    const host = this.canvas.parentNode;
+    let pop = document.getElementById("p2-segpop");
+    if (!pop){
+      pop = document.createElement("div");
+      pop.id = "p2-segpop";
+      pop.style.cssText = "position:absolute;top:10px;right:10px;z-index:9;" +
+        "background:#fffdf6;border:1px solid #d8d2c4;border-radius:6px;" +
+        "padding:10px 12px;max-width:420px;max-height:60%;overflow:auto;" +
+        "box-shadow:0 2px 10px rgba(0,0,0,.12);font-size:15px;line-height:1.7";
+      if (getComputedStyle(host).position === "static")
+        host.style.position = "relative";
+      host.appendChild(pop);
+    }
+    const chs = this.matchChars(n.ch);
+    const hits = (this.segsData || []).map((seg, i) =>
+      ({ no: i + 1,
+         text: seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join(""),
+         hit: seg.some(it => chs.has(it.ch)) }))
+      .filter(x => x.hit);
+    pop.innerHTML = '<div style="font-weight:bold;margin-bottom:6px">包含「' +
+      esc(n.ch) + '」的韵段（' + hits.length + '）' +
+      '<button id="p2-segpop-x" style="float:right;cursor:pointer;border:none;' +
+      'background:none;font-size:15px">✕</button></div>' +
+      (hits.length
+        ? hits.map(x => '<div>' + x.no + '. ' + esc(x.text) + '</div>').join("")
+        : '<div class="mount-note">（当前数据中没有含该字的韵段）</div>');
+    pop.style.display = "";
+    pop.querySelector("#p2-segpop-x").onclick = () => { pop.style.display = "none"; };
+  },
+};
+
+/* ============ 页面注册：② 韵脚力导向图 ============ */
+registerPage({
+  id: "p2",
+  nav: "② 韵脚力导向图",
+  title: "韵脚力导向图",
+  tag: { text: "已开发", cls: "tag-ok" },
+  desc: "1. 以韵脚字为节点、相押关系为边绘制：相押越多、关系越近的字聚集越紧；<br>2. 连接算法可选「顺次连接（默认）」或「两两连接」，系联默认同字异音分字，可勾选合并；<br>3. 着色方式三选一：不着色（默认，统一墨色）/ 按聚类 / 按切韵韵母组（同韵异等为不同韵母，可在下方拖拽面板分组+一键按摄分组）；<br>4. 图中单字可修改颜色：把字直接挪到所选颜色的组，着色与导出都按改后的为准；双击图中字可查看所在韵段；右击图中字可修改多音字读音（可选仅某一韵段或所有韵段，改后将按新读音重建图形并回写页1或粘贴框）。",
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
+
+  mount(el){
+    el.innerHTML = "";
+    el.appendChild(buildHead(this));
+
+    const srcPanel = document.createElement("div");
+    srcPanel.className = "panel";
+    srcPanel.innerHTML =
+      '<h3>数据来源与系联</h3>' +
+      '<div class="opt-row">' +
+      '<button id="p2-fromp1" class="btn-primary">用页1结果生成</button>' +
+      '<button id="p2-example">载入示例韵段</button>' +
+      '<button id="p2-pastebtn">粘贴韵段…</button>' +
+      '<button id="p2-import">导入 TXT</button>' +
+      '<input type="file" id="p2-file" accept=".txt,text/plain" class="hidden">' +
+      '<label><input type="checkbox" id="p2-merge"> 同字异音合并为同一字</label>' +
+      '<label>连接算法：<select id="p2-linkmode">' +
+      '<option value="seq" selected>顺次连接（相邻相连）</option>' +
+      '<option value="pair">两两连接（段内全连）</option></select></label>' +
+      "</div>" +
+      '<textarea id="p2-paste" class="input-box" style="min-height:110px;display:none" ' +
+      'placeholder="每行一个韵段（可含标题与标点，自动提取汉字）；带制表符时取最后一列——可直接粘贴页1「复制结果」的内容"></textarea>' +
+      '<div class="btn-row" id="p2-paste-actions" style="display:none">' +
+      '<button id="p2-build" class="btn-primary">生成图形</button>' +
+      "</div>" +
+      '<div class="mount-note">推荐用「页1结果生成」：含多音字读音，同字异音按不同节点系联。</div>';
+    el.appendChild(srcPanel);
+
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    panel.innerHTML =
+      '<div class="opt-row">' +
+      '<label><input type="radio" name="p2-mode" value="uniform" checked> 所有字等大</label>' +
+      '<label><input type="radio" name="p2-mode" value="freq"> 出现频率高的字大一些</label>' +
+      '<button id="p2-fsup" title="整体放大字号（等比例，两种字体模式通用）">字号＋</button>' +
+      '<button id="p2-fsdn" title="整体缩小字号（等比例，两种字体模式通用）">字号−</button>' +
+      '<label>着色：<select id="p2-colormode">' +
+      '<option value="none" selected>不着色（默认）</option>' +
+      '<option value="cluster">按聚类着色</option>' +
+      '<option value="yunmugroup">按切韵韵母组着色</option></select></label>' +
+      '<label>聚类数 <input type="number" id="p2-k" min="2" max="30" value="5" style="width:60px"></label>' +
+      '<label>斥力/引力倍数 <input type="number" id="p2-ratio" min="0" max="100" step="0.1" value="5" style="width:64px"></label>' +
+      '<button id="p2-relayout">重新布局</button>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px">画布宽 ' +
+      '<input type="number" id="p2-w" min="0" max="2400" step="20" value="0" style="width:76px">（0=铺满）' +
+      '　高 <input type="number" id="p2-h" min="240" max="1400" step="20" value="800" style="width:76px">' +
+      "</span>" +
+      '<button id="p2-size">应用尺寸</button>' +
+      '<span class="mount-note" style="margin:0">拖字微调 · 滚轮缩放 · 拖空白平移 · 单击字=选字改组 · 双击字=看所在韵段 · 右击字=改读音</span>' +
+      "</div>" +
+      '<div class="graph-wrap"><canvas id="p2-canvas"></canvas></div>' +
+      '<div class="btn-row">' +
+      '<button id="p2-expng">导出图片（PNG）</button>' +
+      '<button id="p2-exdata">导出关联数据（Excel）</button>' +
+      '<span class="mount-note" style="margin:0">关联数据「节点分组」按割点依次分割（参数行可设组数 2–30）</span>' +
+      "</div>" +
+      '<div class="opt-row" style="margin-top:4px">' +
+      '<span>单字改色：</span>' +
+      '<input type="text" id="p2-mc-ch" placeholder="字" style="width:64px">' +
+      '<span>改成</span>' +
+      '<select id="p2-mc-color" style="min-width:150px"></select>' +
+      '<button id="p2-mc-set">设色</button>' +
+      '<button id="p2-mc-clear">清除</button>' +
+      '<span class="mount-note" style="margin:0">颜色取自当前图例（组色），按字面匹配（同字异音分字时一并改）；清除后恢复自动着色</span>' +
+      "</div>" +
+      '<div class="stats-line" id="p2-stat"></div>' +
+      '<div class="stats-line" id="p2-legend"></div>';
+    el.appendChild(panel);
+
+    /* 韵母分组面板（按切韵韵母组着色时显示） */
+    const yg = document.createElement("div");
+    yg.className = "panel";
+    yg.id = "p2-ygpanel";
+    yg.style.display = "none";
+    yg.innerHTML =
+      "<h3>切韵韵母分组 <span class=\"tag tag-plan\">拖动韵母到分组框；改动即时生效</span></h3>" +
+      '<div class="btn-row">' +
+      '<button id="p2-yg-add">添加组</button>' +
+      '<button id="p2-yg-del">删除末组</button>' +
+      '<button id="p2-yg-she">一键按摄分组</button>' +
+      '<button id="p2-yg-she2">一键按摄分组（不分江宕、止蟹、梗曾）</button>' +
+      '<span class="mount-note" style="margin:0">未分组的韵母不着色</span>' +
+      "</div>" +
+      '<div class="yg-wrap" id="p2-groups"></div>' +
+      '<div class="ds-head" style="margin-top:14px">韵母池（拖入上方分组框）</div>' +
+      '<div class="yg-wrap" id="p2-pool"></div>';
+    el.appendChild(yg);
+
+    P2Graph.bind(document.getElementById("p2-canvas"));
+
+    /* 韵母分组面板：渲染 + 拖拽 + 组操作 */
+    const renderYG = () => P2Graph.renderYunmuGroups();
+    panel.querySelector("#p2-colormode").addEventListener("change", ev => {
+      P2Graph.colorMode = ev.target.value;
+      yg.style.display = P2Graph.colorMode === "yunmugroup" ? "" : "none";
+      if (P2Graph.colorMode === "yunmugroup"){
+        if (!P2Graph.yunmuGroups) P2Graph.buildYunmuGroups();
+        renderYG();
+        /* 指引：分组面板在下方，滚动过去并提示 */
+        yg.scrollIntoView({ behavior: "smooth", block: "start" });
+        toast("请在下方「切韵韵母分组」面板中拖拽韵母入组，或使用一键按摄分组");
+      }
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    yg.querySelector("#p2-yg-add").addEventListener("click", () => {
+      (P2Graph.yunmuGroups = P2Graph.yunmuGroups || []).push({ name: "组" + (P2Graph.yunmuGroups.length + 1), items: [] });
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    yg.querySelector("#p2-yg-del").addEventListener("click", () => {
+      const gs = P2Graph.yunmuGroups || [];
+      if (gs.length) gs.pop();          // 删除末组，韵母自动回到韵母池
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    yg.querySelector("#p2-yg-she").addEventListener("click", () => {
+      P2Graph.presetSheGroups(false);
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    yg.querySelector("#p2-yg-she2").addEventListener("click", () => {
+      P2Graph.presetSheGroups(true);
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    yg.addEventListener("change", ev => {
+      if (ev.target.classList.contains("gname")){
+        P2Graph.yunmuGroups[parseInt(ev.target.dataset.gi, 10)].name = ev.target.value;
+        P2Graph.applyColors();
+        P2Graph.updateStatLegend();
+      }
+    });
+    /* 拖拽：chip 拖起 → 分组框/池 接收 */
+    const ygHost = yg.querySelector("#p2-groups");
+    const ygPool = yg.querySelector("#p2-pool");
+    yg.addEventListener("dragstart", ev => {
+      const c = ev.target.closest(".chip");
+      if (c){
+        ev.dataTransfer.setData("text/plain", c.dataset.y);
+        ev.dataTransfer.effectAllowed = "move";
+        P2Graph._dragFrom = c.dataset.from;
+      }
+    });
+    [ygHost, ygPool].forEach(box => {
+      box.addEventListener("dragover", ev => {
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = "move";
+      });
+      box.addEventListener("drop", ev => {
+        ev.preventDefault();
+        const y = ev.dataTransfer.getData("text/plain");
+        const gbox = ev.target.closest(".gbox");
+        if (y && gbox && P2Graph._dragFrom !== undefined)
+          P2Graph.moveYunmu(y, P2Graph._dragFrom, gbox.dataset.g);
+        P2Graph._dragFrom = undefined;
+      });
+    });
+
+    const setPasteUI = () => {
+      document.getElementById("p2-paste").style.display =
+        P2Graph.pasteOpen ? "" : "none";
+      document.getElementById("p2-paste-actions").style.display =
+        P2Graph.pasteOpen ? "" : "none";
+    };
+    srcPanel.querySelector("#p2-example").addEventListener("click", () => {
+      P2Graph.manual = true;
+      P2Graph.loadExample(true);
+    });
+    srcPanel.querySelector("#p2-fromp1").addEventListener("click", () => {
+      P2Graph.manual = true;
+      P2Graph.buildFromP1();
+    });
+    srcPanel.querySelector("#p2-pastebtn").addEventListener("click", () => {
+      P2Graph.pasteOpen = !P2Graph.pasteOpen;
+      setPasteUI();
+    });
+    srcPanel.querySelector("#p2-import").addEventListener("click", () =>
+      document.getElementById("p2-file").click());
+    srcPanel.querySelector("#p2-file").addEventListener("change", async ev => {
+      const f = ev.target.files && ev.target.files[0];
+      if (f){
+        P2Graph.manual = true;
+        await P2Graph.importFile(f);
+        P2Graph.buildFromPaste();
+      }
+      ev.target.value = "";
+    });
+    srcPanel.querySelector("#p2-build").addEventListener("click", () => {
+      P2Graph.manual = true;
+      P2Graph.buildFromPaste();
+    });
+    srcPanel.querySelector("#p2-merge").addEventListener("change", ev => {
+      P2Graph.mergeSame = ev.target.checked;
+      P2Graph.rebuild();
+    });
+    srcPanel.querySelector("#p2-linkmode").addEventListener("change", ev => {
+      P2Graph.linkMode = ev.target.value;
+      /* 切换算法时带入该算法的默认倍数与输入框范围 */
+      P2Graph.repelRatio = P2Graph.RATIO_DEF[P2Graph.linkMode];
+      const range = P2Graph.RATIO_RANGE[P2Graph.linkMode];
+      const ri = document.getElementById("p2-ratio");
+      ri.min = range[0];
+      ri.max = range[1];
+      ri.value = P2Graph.repelRatio;
+      P2Graph.rebuild();
+    });
+
+    panel.querySelectorAll('input[name="p2-mode"]').forEach(r =>
+      r.addEventListener("change", ev => {
+        P2Graph.mode = ev.target.value;
+        P2Graph.applyMode();
+        P2Graph.wake();
+      }));
+    /* 字号整体放缩（v0.9）：等比例作用于所有字，两种字体模式下都可用 */
+    const fontStep = k => {
+      P2Graph.fontScale = Math.min(4, Math.max(0.3, (P2Graph.fontScale || 1) * k));
+      P2Graph.applyMode();
+      P2Graph.wake();
+      toast("字号整体缩放至 " + Math.round(P2Graph.fontScale * 100) + "%");
+    };
+    panel.querySelector("#p2-fsup").addEventListener("click", () => fontStep(1.15));
+    panel.querySelector("#p2-fsdn").addEventListener("click", () => fontStep(1 / 1.15));
+    panel.querySelector("#p2-ratio").addEventListener("change", ev => {
+      const range = P2Graph.RATIO_RANGE[P2Graph.linkMode];
+      P2Graph.repelRatio = Math.min(range[1],
+        Math.max(range[0], parseFloat(ev.target.value) || P2Graph.RATIO_DEF[P2Graph.linkMode]));
+      ev.target.value = P2Graph.repelRatio;
+      P2Graph.alpha = Math.max(P2Graph.alpha, 0.3);   // 改斥力后重排
+      P2Graph.wake();
+    });
+    panel.querySelector("#p2-relayout").addEventListener("click", () =>
+      P2Graph.relayout());
+    panel.querySelector("#p2-size").addEventListener("click", () => {
+      P2Graph.applySize(
+        parseInt(document.getElementById("p2-w").value, 10) || 0,
+        parseInt(document.getElementById("p2-h").value, 10) || 560);
+    });
+    panel.querySelector("#p2-expng").addEventListener("click", () =>
+      P2Graph.exportPNG());
+    panel.querySelector("#p2-exdata").addEventListener("click", () =>
+      P2Graph.exportData());
+    /* 单字改色（v0.8）= 改组：点击图中字或手动输入（繁简都认），
+       按字面找到图中该字全部节点挪到所选组，着色与导出都按改后的分组 */
+    const mcCh = () => {
+      const raw = (document.getElementById("p2-mc-ch").value || "").trim();
+      const m = raw.match(/[\u3400-\u9fff\uf900-\ufaff]/);
+      return m ? m[0] : "";
+    };
+    panel.querySelector("#p2-mc-set").addEventListener("click", () => {
+      const ch = mcCh();
+      if (!ch){ toast("请输入要改色的字（或在图中单击该字）"); return; }
+      const sel = document.getElementById("p2-mc-color");
+      const v = sel ? sel.value : "";
+      const targets = P2Graph.nodesOfChar(ch);
+      if (!targets.length){ toast("图中没有「" + ch + "」及其繁简/异体字形"); return; }
+      if (P2Graph.colorMode === "cluster"){
+        if (!v){ toast("请先在「着色」下拉里选「按聚类着色」"); return; }
+        targets.forEach(n => {
+          if (n.key === v) delete P2Graph.manualGroup.cluster[n.key];
+          else P2Graph.manualGroup.cluster[n.key] = v;   // v=目标组参照字
+        });
+      } else if (P2Graph.colorMode === "yunmugroup"){
+        if (!v){ toast("请先在「着色」下拉里选「按切韵韵母组着色」并分组"); return; }
+        targets.forEach(n => { P2Graph.manualGroup.yunmu[n.key] = v; });   // v=组名
+      } else {
+        toast("不着色模式下没有组可改；请先选择按聚类或按切韵韵母组着色");
+        return;
+      }
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+      toast("已把「" + ch + "」及同字形（" + targets.length + " 个节点）挪到所选组（导出同此）");
+    });
+    panel.querySelector("#p2-mc-clear").addEventListener("click", () => {
+      const ch = mcCh();
+      if (!ch){ toast("请输入要清除的字（或在图中单击该字）"); return; }
+      const targets = P2Graph.nodesOfChar(ch);
+      if (!targets.length){ toast("图中没有「" + ch + "」及其繁简/异体字形"); return; }
+      targets.forEach(n => {
+        delete P2Graph.manualGroup.cluster[n.key];
+        delete P2Graph.manualGroup.yunmu[n.key];
+      });
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+      toast("已恢复「" + ch + "」（" + targets.length + " 个节点）为自动分组");
+    });
+    panel.querySelector("#p2-k").addEventListener("change", ev => {
+      P2Graph.k = Math.min(30, Math.max(2, parseInt(ev.target.value, 10) || 5));
+      ev.target.value = P2Graph.k;
+    });
+    P2Graph.updateStatLegend();   // 初始化单字改色下拉（不着色时为提示项）
+  },
+
+  render(){
+    /* 打开页面不自动生成 P2_韵字共现 等旧数据；
+       默认数据 = 示例韵段（可直接载入绘制），页1有结果则优先用页1结果 */
+    if (this.manual || this.autoDone) return;
+    this.autoDone = true;
+    const has = typeof P1 !== "undefined" && P1.state &&
+                P1.state.results && P1.state.results.length;
+    if (has) this.buildFromP1();
+    else this.loadExample(true);
+  }
+});
+
+/* 重算辅助：按当前来源设置重建（合并/算法切换时用） */
+P2Graph.rebuild = function(){
+  if (this.src === "p1"){ const ok = this.buildFromP1(); if (ok) return; }
+  if (this.src === "paste"){
+    const t = document.getElementById("p2-paste").value;
+    if (t.trim()){ this.buildFromPaste(); return; }
+  }
+  this.reload();
+};
