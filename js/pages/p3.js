@@ -661,10 +661,10 @@ registerPage({
       "粘贴文本时，「字[韻+等+聲]」按标识取韵母，否则按判定表取该字第一个候选读音。</div>";
     el.appendChild(src);
 
-    const segp = document.createElement("div");
+    const segp = document.createElement("details");
     segp.className = "panel";
     segp.innerHTML =
-      "<h3>二、韵段明细 <span class=\"tag tag-plan\">多音字点字改读音，页1/页2/页3 同步</span></h3>" +
+      '<summary>二、韵段明细 <span class="tag tag-plan">多音字点字改读音，页1/页2/页3 同步</span></summary>' +
       '<div id="p3-seglist"></div>';
     el.appendChild(segp);
 

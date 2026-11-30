@@ -51,6 +51,8 @@ h2{font-family:var(--serif);font-size:22px;margin:4px 0 10px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;
        padding:18px 20px;margin-bottom:18px}
 .panel h3{margin:0 0 10px;font-size:15px;font-family:var(--serif)}
+.panel summary{cursor:pointer;font-weight:600;font-size:15px;font-family:var(--serif);user-select:none}
+.panel summary:hover{color:var(--accent)}
 .input-box{width:100%;min-height:180px;padding:12px;border:1px solid var(--line);
   border-radius:8px;font-family:var(--sans);font-size:14px;color:var(--ink);
   background:#fbfaf7;resize:vertical}
@@ -125,6 +127,7 @@ nav a{font-size:18px}
 .badge{font-size:14px}
 .conn{font-size:15px}
 .panel h3{font-size:19px}
+.panel summary{font-size:19px}
 .input-box{font-size:17px}
 button{font-size:18px}
 .fmt-box pre{font-size:16px}
