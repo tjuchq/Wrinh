@@ -746,7 +746,16 @@ const P3 = {
 
   /* ---------- 分组（韵部） ---------- */
   addGroup(){ this.groups.push({ name: "组" + (this.groups.length + 1), items: [] }); this.renderPool(); },
-  delLastGroup(){ this.groups.pop(); this.renderPool(); },
+  /* 重置分组：全部组清空、韵母回到未分组；字级改组一并清除 */
+  resetGroups(){
+    this.groups = [];
+    this.charGrp = {};
+    this.syncPool();
+    this.stats = null;
+    this.renderPool();
+    this.renderMatrix();
+    toast("已重置分组：全部韵母回到未分组（字级改组已清除）");
+  },
   usedYms(){
     const used = new Set();
     this.segs.forEach(s => s.items.forEach(it => { if (it.ym) used.add(it.ym); }));
@@ -1284,7 +1293,7 @@ registerPage({
       '<div class="ds-head" style="margin-top:12px">韵部分组 <span class="tag tag-plan">拖动韵母到分组框；拖动组框可调顺序；每组＝矩阵的一列</span></div>' +
       '<div class="btn-row">' +
       '<button id="p3-g-add">添加组</button>' +
-      '<button id="p3-g-del">删除末组</button>' +
+      '<button id="p3-g-reset">重置分组</button>' +
       '<button id="p3-g-yun">一键按韵+等分组</button>' +
       '<button id="p3-g-shed">一键按摄+等分组</button>' +
       '<button id="p3-g-shed2">一键按摄+等分组（江宕/止蟹/梗曾合并）</button>' +
@@ -1370,7 +1379,7 @@ registerPage({
     segp.querySelector("#p3-reset-grp").addEventListener("click", () => P3.resetAllGroups());
 
     grp.querySelector("#p3-g-add").addEventListener("click", () => P3.addGroup());
-    grp.querySelector("#p3-g-del").addEventListener("click", () => P3.delLastGroup());
+    grp.querySelector("#p3-g-reset").addEventListener("click", () => P3.resetGroups());
     grp.querySelector("#p3-g-yun").addEventListener("click", () => P3.presetYunGroups());
     grp.querySelector("#p3-g-shed").addEventListener("click", () => P3.presetSheDengGroups(false));
     grp.querySelector("#p3-g-shed2").addEventListener("click", () => P3.presetSheDengGroups(true));

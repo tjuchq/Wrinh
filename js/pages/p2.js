@@ -1607,7 +1607,7 @@ registerPage({
       "<h3>切韵韵母分组 <span class=\"tag tag-plan\">拖动韵母到分组框；改动即时生效</span></h3>" +
       '<div class="btn-row">' +
       '<button id="p2-yg-add">添加组</button>' +
-      '<button id="p2-yg-del">删除末组</button>' +
+      '<button id="p2-yg-reset">重置分组</button>' +
       '<button id="p2-yg-she">一键按摄分组</button>' +
       '<button id="p2-yg-she2">一键按摄分组（不分江宕、止蟹、梗曾）</button>' +
       '<span class="mount-note" style="margin:0">未分组的韵母不着色</span>' +
@@ -1642,13 +1642,15 @@ registerPage({
       P2Graph.updateStatLegend();
       P2Graph.wake();
     });
-    yg.querySelector("#p2-yg-del").addEventListener("click", () => {
-      const gs = P2Graph.yunmuGroups || [];
-      if (gs.length) gs.pop();          // 删除末组，韵母自动回到韵母池
+    yg.querySelector("#p2-yg-reset").addEventListener("click", () => {
+      /* 重置分组：所有组清空，全部韵母回到「未分组」；字级改组一并清除 */
+      P2Graph.yunmuGroups = [];
+      P2Graph.manualGroup.yunmu = {};
       renderYG();
       P2Graph.applyColors();
       P2Graph.updateStatLegend();
       P2Graph.wake();
+      toast("已重置分组：全部韵母回到未分组（字级改组已清除）");
     });
     yg.querySelector("#p2-yg-she").addEventListener("click", () => {
       P2Graph.presetSheGroups(false);
