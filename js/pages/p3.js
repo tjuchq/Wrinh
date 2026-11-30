@@ -482,7 +482,7 @@ const P3 = {
     };
   },
 
-  /* 右击交点格：看 A 组与 B 组同押的全部韵段 */
+  /* 右击交点格：看 A 组与 B 组通押的全部韵段 */
   showPairSegs(ri, ci, ev){
     const st = this.stats;
     if (!st) return;
@@ -528,8 +528,8 @@ const P3 = {
       if (hit) hits.push({ no: i + 1, s });
     });
     const name = st.rows[ri].name + " × " + st.cols[ci].name;
-    if (!hits.length){ toast(name + "：没有同押的韵段"); return; }
-    this.popup(name + " 同押韵段（" + hits.length + "）",
+    if (!hits.length){ toast(name + "：没有通押的韵段"); return; }
+    this.popup(name + " 通押韵段（" + hits.length + "）",
       hits.map(h => this.segLine(h)).join(""), ev);
   },
 
@@ -1098,7 +1098,7 @@ const P3 = {
 
     /* 主表：阶梯形双曲线（左下=韵次，右上=离合指数） */
     this.rowLines = this.rowLines || new Set();
-    html += '<div class="mount-note" style="margin:0 0 6px">拖动行头「≡」上下交换韵步顺序（列随行同步）；右键行头＝加/去该行（及对应列）的细黑分隔线；右键数据格＝看该两韵同押的韵段。</div>';
+    html += '<div class="mount-note" style="margin:0 0 6px">拖动行头「≡」上下交换韵步顺序（列随行同步）；右键行头＝加/去该行（及对应列）的细黑分隔线；右键数据格＝看该两韵通押的韵段。</div>';
     html += '<div style="overflow:auto;max-height:68vh"><table class="p3-mt"><thead><tr>' +
       "<th>韵部</th><th>字次</th>" +
       st.cols.map((c, ci) => "<th" + (this.rowLines.has(ci) ? ' class="p3-line-left"' : "") +
@@ -1547,7 +1547,7 @@ registerPage({
       P3.showGroupMenu(c.dataset.ch, ev, isFinite(si) ? si : null);
     });
 
-    /* 结果表：右击交点格＝看同押韵段；拖动行头＝调整行列顺序（列随行同步） */
+    /* 结果表：右击交点格＝看通押韵段；拖动行头＝调整行列顺序（列随行同步） */
     const matrixHost = document.getElementById("p3-matrix");
     if (matrixHost){
       matrixHost.addEventListener("contextmenu", ev => {
