@@ -576,11 +576,6 @@ registerPage({
   mount(el){
     el.innerHTML = "";
     el.appendChild(buildHead(this));
-    const panel = document.createElement("div");
-    panel.className = "panel";
-    panel.innerHTML = '<div class="mount-note">查的是<b>中古</b>音韵地位（切韵体系）。' +
-      '拟音列（中古拟音 / 上古拟音 / 其他读音）目前全空，拟音相关只留接口。</div>';
-    el.appendChild(panel);
     const out = document.createElement("div");
     out.id = "p5-out";
     el.appendChild(out);
