@@ -885,13 +885,14 @@ const P3 = {
     this.renderMatrix();
   },
 
-  /* 拖动组框调整列/行顺序 */
+  /* 拖动组框/行头调整列/行顺序：有结果时重算（矩阵的行列顺序取自计算时的快照） */
   moveGroup(from, to){
     if (from === to || !this.groups[from] || !this.groups[to]) return;
     const g = this.groups.splice(from, 1)[0];
     this.groups.splice(to, 0, g);
     this.renderPool();
-    this.renderMatrix();
+    if (this.stats) this.compute();
+    else this.renderMatrix();
   },
 
   /* ---------- 统计核心 ---------- */
@@ -1097,6 +1098,7 @@ const P3 = {
 
     /* 主表：阶梯形双曲线（左下=韵次，右上=离合指数） */
     this.rowLines = this.rowLines || new Set();
+    html += '<div class="mount-note" style="margin:0 0 6px">拖动行头「≡」上下交换韵步顺序（列随行同步）；右键行头＝加/去该行（及对应列）的细黑分隔线；右键数据格＝看该两韵同押的韵段。</div>';
     html += '<div style="overflow:auto;max-height:68vh"><table class="p3-mt"><thead><tr>' +
       "<th>韵部</th><th>字次</th>" +
       st.cols.map((c, ci) => "<th" + (this.rowLines.has(ci) ? ' class="p3-line-left"' : "") +
@@ -1135,8 +1137,7 @@ const P3 = {
       });
       html += "</tr>";
     });
-    html += "</tbody></table></div>" +
-      '<div class="mount-note" style="margin-top:6px">拖动行头「≡」上下调整顺序（列随行同步）；右键行头＝加/去该行（及对应列）的细黑分隔线；右键数据格＝看该两韵同押的韵段。</div>';
+    html += "</tbody></table></div>";
 
     host.innerHTML = html;
   },
