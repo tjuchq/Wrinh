@@ -177,7 +177,7 @@ input[type="number"]{font-size:16px}
 .p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
 .p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
 /* 阶梯形双曲线：左右以对角为轴对称同色；对角＝蓝档、横杠＝红档，阶梯线分界 */
-.p3-mt td.p3-diag{background:rgb(208,232,246);color:#1c3f80;font-weight:600}
+.p3-mt td.p3-diag{background:rgb(238,255,255);color:#1c3f80;font-weight:600}
 .p3-mt tbody th[data-g]{cursor:grab;user-select:none}
 .p3-mt tbody th.p3-dragging{opacity:.55;background:#e8e2d2 !important}
 .p3-ch.p3-hl{background:#ffe3e3;border-color:#e0a3a3}
