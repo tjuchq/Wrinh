@@ -333,21 +333,20 @@ const P3 = {
     menu.style.top = (ev.clientY - rect.top + 8) + "px";
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」改读音" +
-      (curMark ? ' <span class="mount-note">当前：' + esc(curMark) + "</span>" : "") + "</div>" +
-      '修改为：<select id="p3-ctx-read" style="min-width:220px">' +
-      cands.map(c => '<option value="' + esc(c.s) + '"' +
-        (this.sToMark(c.s) === curMark ? " selected" : "") + ">" +
-        esc(P1.polyOptionLabel(c)) + "</option>").join("") + "</select>" +
-      '<div class="btn-row" style="margin-top:8px"><button id="p3-ctx-ok">确定修改</button>' +
-      '<button id="p3-ctx-cancel">取消</button></div>' +
-      '<div class="mount-note" style="margin-top:4px">生效范围＝全部韵段；' +
+      (curMark ? ' <span class="mount-note">当前：' + esc(curMark) + "</span>" : "") +
+      ' <button id="p3-ctx-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
+      cands.map((c, idx) => '<button class="p3-gpick" data-idx="' + idx + '"' +
+        (this.sToMark(c.s) === curMark ? ' style="border-color:#c8a02e"' : "") + ">" +
+        esc(P1.polyOptionLabel(c)) + "</button>").join("") +
+      '<div class="mount-note" style="margin-top:6px">点读音即生效；生效范围＝全部韵段；' +
       (this.src === "p1" ? "回写页1 多音字选择，页1/页2/页3 同步" : "仅改本页粘贴数据") + "</div>";
-    menu.querySelector("#p3-ctx-cancel").onclick = () => menu.remove();
-    menu.querySelector("#p3-ctx-ok").onclick = () => {
-      const s = menu.querySelector("#p3-ctx-read").value;
-      menu.remove();
-      this.applyReadingChange(ch, s);
-    };
+    menu.querySelector("#p3-ctx-close").onclick = () => menu.remove();
+    menu.querySelectorAll(".p3-gpick").forEach(b =>
+      b.onclick = () => {
+        const c = cands[parseInt(b.dataset.idx, 10)];
+        menu.remove();
+        this.applyReadingChange(ch, c.s);
+      });
   },
 
   applyReadingChange(ch, s){
@@ -425,9 +424,32 @@ const P3 = {
   showPairSegs(ri, ci, ev){
     const st = this.stats;
     if (!st) return;
-    if (ri === ci){ toast("对角格是自押韵次，没有韵对"); return; }
-    const A = st.rows[ri].items, B = st.cols[ci].items;
-    const inA = y => A.indexOf(y) >= 0, inB = y => B.indexOf(y) >= 0;
+    const A = st.rows[ri].items;
+    const inA = y => A.indexOf(y) >= 0;
+    if (ri === ci){
+      /* 对角＝自押：韵次口径＝相邻两韵脚都在本组；韵组口径＝段内本组韵脚 ≥2 个 */
+      const hits = [];
+      this.segs.forEach((s, i) => {
+        const ys = s.items.map(it => it.ym || "");
+        let hit = false;
+        if (this.unit === "yunzu"){
+          hit = ys.filter(y => y && inA(y)).length >= 2;
+        } else {
+          for (let j = 0; j < ys.length - 1 && !hit; j++){
+            const a = ys[j], b = ys[j + 1];
+            if (a && b && inA(a) && inA(b)) hit = true;
+          }
+        }
+        if (hit) hits.push({ no: i + 1, s });
+      });
+      const name = st.rows[ri].name;
+      if (!hits.length){ toast(name + "：没有自押的韵段"); return; }
+      this.popup(name + " 自押韵段（" + hits.length + "）",
+        hits.map(h => this.segLine(h)).join(""), ev);
+      return;
+    }
+    const B = st.cols[ci].items;
+    const inB = y => B.indexOf(y) >= 0;
     const hits = [];
     this.segs.forEach((s, i) => {
       const ys = s.items.map(it => it.ym || "");
@@ -463,7 +485,8 @@ const P3 = {
       "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
       "line-height:1.7;max-width:min(520px,90vw);max-height:60vh;overflow:auto";
     menu.innerHTML = '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) +
-      "」（韵母 " + esc(y) + "）移到组：</div>" +
+      "」（韵母 " + esc(y) + "）移到组：" +
+      ' <button id="p3-pop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
       this.groups.map((g, gi) =>
         '<button class="p3-gpick" data-gi="' + gi + '">' + esc(g.name) + "</button>").join("") +
       '<button class="p3-gpick" data-gi="-1">未分组</button>';
@@ -479,6 +502,7 @@ const P3 = {
       menu.remove();
       toast("「" + y + "」已移到 " + gname);
     });
+    menu.querySelector("#p3-pop-close").onclick = () => menu.remove();
   },
 
   buildYmIndex(){

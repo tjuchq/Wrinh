@@ -1257,7 +1257,8 @@ const P2Graph = {
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) +
       '」<span class="mount-note">当前读音：' + esc(n.val || "（无标识）") +
-      "（" + curSegNos + " 段出现）</span></div>" +
+      "（" + curSegNos + " 段出现）</span>" +
+      ' <button id="p2-ctx-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
       (cands.length
         ? '修改为：<select id="p2-ctx-read" style="min-width:220px">' +
           cands.map(c => {
@@ -1286,6 +1287,8 @@ const P2Graph = {
     }));
     const cancel = menu.querySelector("#p2-ctx-cancel");
     if (cancel) cancel.onclick = () => this.hideCtxMenu();
+    const xclose = menu.querySelector("#p2-ctx-close");
+    if (xclose) xclose.onclick = () => this.hideCtxMenu();
     const ok = menu.querySelector("#p2-ctx-ok");
     if (ok) ok.onclick = () => {
       const s = menu.querySelector("#p2-ctx-read").value;
