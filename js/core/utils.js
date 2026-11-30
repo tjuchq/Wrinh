@@ -185,6 +185,22 @@ function makeXlsx(sheets){
 }
 
 /* ---------- 提示框 ---------- */
+/* 文本资源读取：优先 fetch（http），file:// 或失败时回退内置快照 window.__P3_FILES__ */
+async function fetchText(url){
+  const embedded = (window.__P3_FILES__ &&
+    Object.prototype.hasOwnProperty.call(window.__P3_FILES__, url))
+    ? window.__P3_FILES__[url] : null;
+  if (location.protocol === "file:" && embedded != null) return embedded;
+  try{
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.text();
+  }catch(e){
+    if (embedded != null) return embedded;
+    throw e;
+  }
+}
+
 function toast(msg){
   const box = document.getElementById("toast-box");
   const t = document.createElement("div");

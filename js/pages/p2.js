@@ -525,9 +525,7 @@ const P2Graph = {
   /* ---- 示例韵段（默认数据）：载入并直接绘制 ---- */
   async loadExample(build){
     try{
-      const res = await fetch(this.EXAMPLE2, { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const text = await res.text();
+      const text = await fetchText(this.EXAMPLE2);
       document.getElementById("p2-paste").value = text;   // 同步填入粘贴框，便于手动重生成
       if (build){
         this.buildFromPaste();   // 统一走粘贴通道（内部完成 字→{ch,val} 映射）

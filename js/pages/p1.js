@@ -930,9 +930,7 @@ const P1 = {
   /* ---- 示例：载入 / 下载（示例/姜白石词.txt，含换韵实例） ---- */
   async loadExample(){
     try{
-      const res = await fetch(this.EXAMPLE, { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      document.getElementById("p1-input").value = await res.text();
+      document.getElementById("p1-input").value = await fetchText(this.EXAMPLE);
       toast("已载入示例：姜白石词（含换韵）");
     }catch(e){
       toast("示例载入失败：" + humanFetchError(e));
@@ -941,9 +939,7 @@ const P1 = {
 
   async downloadExample(){
     try{
-      const res = await fetch(this.EXAMPLE, { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      downloadFile("姜白石词示例.txt", await res.text(),
+      downloadFile("姜白石词示例.txt", await fetchText(this.EXAMPLE),
         "text/plain;charset=utf-8");
       toast("已下载示例文件");
     }catch(e){

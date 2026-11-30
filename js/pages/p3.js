@@ -291,9 +291,7 @@ const P3 = {
   /* 示例韵段：与页2 同法——先填进粘贴框（便于手动再生成），再取数 */
   async loadExample(build){
     try{
-      const res = await fetch("示例/力导向韵段.txt", { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const text = await res.text();
+      const text = await fetchText("示例/力导向韵段.txt");
       const ta = document.getElementById("p3-paste");
       if (ta) ta.value = text;
       if (build && this.fromText(text)) toast("已载入示例：" + this.segs.length + " 段");

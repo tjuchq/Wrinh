@@ -23,9 +23,17 @@ for path in sorted(glob.glob(os.path.join(DATA, "*.csv"))):
     with open(path, encoding="utf-8", newline="") as f:
         bundle[name] = f.read()
 
+files = {}
+for path in sorted(glob.glob(os.path.join(ROOT, "示例", "*.txt"))):
+    name = "示例/" + os.path.basename(path)
+    with open(path, encoding="utf-8", newline="") as f:
+        files[name] = f.read()
+
 js = ("/* 自动生成：tools/build_data_bundle.py —— 由 data/*.csv 打包的离线数据快照，勿手改 */\n"
       "window.__P3_DATA__ = "
       + json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))
+      + ";\nwindow.__P3_FILES__ = "
+      + json.dumps(files, ensure_ascii=False, separators=(",", ":"))
       + ";\n")
 with open(OUT, "w", encoding="utf-8", newline="\n") as f:
     f.write(js)
