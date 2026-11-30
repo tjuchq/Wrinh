@@ -15,22 +15,44 @@
  * 结果可导出 TXT（制表符分隔，列 = 当前勾选的字段）。本页只读数据，不写入数据文件。
  * ================================================================ */
 
+/* 聲母 → 五十一聲類（照 TshetUinh）：[三等用字, 非三等用字] */
+const P5_SHENGLEI = {
+  幫: "方博", 滂: "芳普", 並: "符蒲", 明: "武莫",
+  端: "都都", 透: "他他", 定: "徒徒", 泥: "奴奴",
+  來: "力盧", 見: "居古", 溪: "去苦", 羣: "渠渠", 疑: "魚五",
+  影: "於烏", 曉: "許呼", 匣: "胡胡", 云: "于于",
+  精: "子作", 清: "七倉", 從: "疾昨", 心: "息蘇", 邪: "徐徐",
+  知: "陟陟", 徹: "丑丑", 澄: "直直", 孃: "女女",
+  莊: "側側", 初: "初初", 崇: "士士", 生: "所所", 俟: "俟俟",
+  章: "之之", 昌: "昌昌", 常: "食食", 書: "式式", 船: "時時", 日: "而而", 以: "以以"
+};
+
 const P5 = {
 
   NORM_YM_DENG: { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" },
   VALS: ["N", "NQ", "A", "AQ", "Q"],
 
-  /* 可选展示字段：[键, 表头, 默认勾选]；判定值/读音标识/韵母默认不勾 */
+  /* 可选展示字段：[键, 表头, 默认勾选]
+     顺序照 TshetUinh「音韻地位」属性：音韻地位 → 母呼等類韻系聲（六元组）
+     → 聲類/組/五音/清濁/韻目/韻別/表達式 → 字母/韻圖等/攝 → 表内附加（反切等） */
   FIELDS: [
-    ["音韻地位", "音韻地位", 1], ["韻目", "韻目", 1], ["等", "等", 1], ["聲", "聲", 1],
-    ["攝", "攝", 1], ["韻別", "韻別", 1], ["組", "組", 1], ["母", "母", 1],
-    ["呼", "呼", 1], ["五音", "五音", 1], ["清濁", "清濁", 1], ["字母", "字母", 1],
-    ["韻圖等", "韻圖等", 1], ["反切", "反切", 1], ["小韻號", "小韻號", 0], ["表達式", "表達式", 0],
+    ["音韻地位", "音韻地位", 1],
+    ["母", "母", 1], ["呼", "呼", 1], ["等", "等", 1], ["類", "類", 1],
+    ["韻系", "韻系", 1], ["聲", "聲", 1],
+    ["聲類", "聲類", 0],
+    ["組", "組", 1], ["五音", "五音", 1], ["清濁", "清濁", 1],
+    ["韻目", "韻目", 1], ["韻別", "韻別", 1], ["表達式", "表達式", 0],
+    ["字母", "字母", 1], ["韻圖等", "韻圖等", 1], ["攝", "攝", 1],
+    ["反切", "反切", 1], ["小韻號", "小韻號", 0],
     ["判定值", "判定值", 0], ["读音标识", "读音标识", 0], ["韵母", "韵母", 0]
   ],
 
-  /* 反查下拉字段（与展示字段同名，按此顺序排） */
-  FILTER_FIELDS: ["韻", "等", "聲", "攝", "韻別", "組", "母", "呼", "五音", "清濁", "字母", "韻圖等"],
+  /* 六元组：六项全选联动 */
+  SEXT: ["母", "呼", "等", "類", "韻系", "聲"],
+
+  /* 反查下拉字段（与展示字段同名，按上面的顺序排） */
+  FILTER_FIELDS: ["母", "呼", "等", "類", "韻系", "聲", "聲類", "組", "五音", "清濁",
+                  "韻目", "韻別", "字母", "韻圖等", "攝"],
 
   state: {
     tab: "one",      // one | filter | batch
@@ -117,9 +139,19 @@ const P5 = {
     return it ? it[1] : key;
   },
   colVal(o, key){
+    if (key === "韻系") return o["韻"] || "";
+    if (key === "聲類") return this.shengLeiOf(o);
     if (key === "读音标识") return this.markOf(o);
     if (key === "韵母") return this.ymOf(o);
     return o[key] || "";
+  },
+
+  /* 聲類（照 TshetUinh：五十一聲類；三等取前字，其余取后字） */
+  shengLeiOf(o){
+    const M = P5_SHENGLEI;
+    const t = (M[o["母"] || ""] || "").trim();
+    if (!t) return "";
+    return o["等"] === "三" ? t[0] : t[t.length - 1];
   },
 
   /* ---------- A. 单字查询 ---------- */
@@ -190,7 +222,7 @@ const P5 = {
     const fac = {};
     this.FILTER_FIELDS.forEach(k => { fac[k] = new Set(); });
     map.forEach(rows => rows.forEach(o => {
-      this.FILTER_FIELDS.forEach(k => { if (o[k]) fac[k].add(o[k]); });
+      this.FILTER_FIELDS.forEach(k => { const v = this.colVal(o, k); if (v) fac[k].add(v); });
     }));
     const out = {};
     this.FILTER_FIELDS.forEach(k => {
@@ -207,7 +239,7 @@ const P5 = {
     map.forEach((rows, ch) => {
       rows.forEach(o => {
         for (const k of this.FILTER_FIELDS){
-          if (f[k] && o[k] !== f[k]) return;
+          if (f[k] && this.colVal(o, k) !== f[k]) return;
         }
         out.push(Object.assign({ "查得字": ch }, o));
       });
@@ -407,6 +439,11 @@ const P5 = {
         this.fields()[cb.dataset.p5Field] = cb.checked;
         this.render(el);
       }));
+    const sext = document.getElementById("p5-sext");
+    if (sext) sext.addEventListener("change", () => {
+      this.SEXT.forEach(k => { this.fields()[k] = sext.checked; });
+      this.render(el);
+    });
     const q = document.getElementById("p5-q");
     if (q){
       const go = () => { this.state.query = q.value; this.runQuery(); this.render(el); };
@@ -434,8 +471,10 @@ const P5 = {
 
   fieldsHtml(){
     const f = this.fields();
+    const sextAll = this.SEXT.every(k => f[k]);
     return '<div class="opt-row" style="margin-top:6px;flex-wrap:wrap">' +
       '<span>显示字段：</span>' +
+      '<label><input type="checkbox" id="p5-sext"' + (sextAll ? " checked" : "") + "> 六项全选</label>" +
       this.FIELDS.map(x => '<label><input type="checkbox" data-p5-field="' + esc(x[0]) + '"' +
         (f[x[0]] ? " checked" : "") + "> " + esc(x[1]) + "</label>").join("") +
       "</div>";
