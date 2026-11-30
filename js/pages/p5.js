@@ -47,9 +47,9 @@ const P5 = {
   /* 六元组：六项全选联动 */
   SEXT: ["母", "呼", "等", "類", "韻系", "聲"],
 
-  /* 反查下拉字段（与展示字段同名，按上面的顺序排） */
-  FILTER_FIELDS: ["母", "呼", "等", "類", "韻系", "聲", "聲類", "組", "五音", "清濁",
-                  "韻目", "韻圖等", "攝"],
+  /* 反查下拉字段＝单字查询全部字段（同序；单字查询有的反查都有，没有的都没有） */
+  FILTER_FIELDS: ["音韻地位", "母", "呼", "等", "類", "韻系", "聲", "聲類", "組", "五音",
+                  "清濁", "韻目", "韻圖等", "攝", "反切", "表達式"],
 
   state: {
     tab: "one",      // one | filter | batch
@@ -60,7 +60,9 @@ const P5 = {
     hits: null,
     batch: "",
     batchRows: null,
-    fields: null
+    fields: null,
+    chosen: {},    // 多音字：选中的读音下标
+    expanded: {}   // 多音字：是否展开其余读音
   },
 
   /* ---------- 索引 ---------- */
@@ -311,6 +313,28 @@ const P5 = {
   },
 
   /* ---------- 渲染 ---------- */
+  /* 某字当前显示哪些读音行（多音字默认只显选中的一条，可展开全部） */
+  shownIdx(c){
+    const n = c.hits.length;
+    if (n <= 1) return [0];
+    const chosen = Math.min(Math.max(this.state.chosen[c.ch] || 0, 0), n - 1);
+    if (this.state.expanded[c.ch]) return c.hits.map((_, i) => i);
+    return [chosen];
+  },
+  ctrlRow(c, span){
+    const n = c.hits.length;
+    if (n <= 1) return "";
+    const chosen = Math.min(Math.max(this.state.chosen[c.ch] || 0, 0), n - 1);
+    const expanded = !!this.state.expanded[c.ch];
+    return '<tr class="p5-ctrl p5-char-end"><td colspan="' + span + '">共 ' + n + " 条读音：" +
+      '<select data-p5-pick="' + esc(c.ch) + '">' +
+      c.hits.map((o, i) => '<option value="' + i + '"' + (i === chosen ? " selected" : "") + ">" +
+        esc(this.markOf(o)) + "（" + esc(o["音韻地位"] || "") + "）</option>").join("") +
+      "</select> " +
+      '<button data-p5-tog="' + esc(c.ch) + '">' +
+      (expanded ? "折叠其余" : "展开其余 " + (n - 1) + " 条") + "</button></td></tr>";
+  },
+
   renderOne(){
     const r = this.state.result;
     if (!r) return '<div class="ds-empty">输入字（可直接连写，最多 20 个）后点「查询」。</div>';
@@ -319,14 +343,17 @@ const P5 = {
         '<table><thead><tr><th>字</th><th>韵母</th><th>中古拟音</th><th>上古拟音</th></tr></thead><tbody>';
       r.chars.forEach(c => {
         if (!c.hits.length){
-          html += "<tr><td>" + esc(c.ch) + '</td><td colspan="3" class="ds-err">' + esc(c.note) + "</td></tr>";
+          html += '<tr class="p5-char-end"><td>' + esc(c.ch) + '</td><td colspan="3" class="ds-err">' + esc(c.note) + "</td></tr>";
           return;
         }
-        c.hits.forEach((o, i) => {
-          const end = i === c.hits.length - 1 ? ' class="p5-char-end"' : "";
+        const idxs = this.shownIdx(c);
+        idxs.forEach((i, k) => {
+          const o = c.hits[i];
+          const end = (c.hits.length === 1 && k === idxs.length - 1) ? ' class="p5-char-end"' : "";
           html += "<tr" + end + "><td>" + esc(c.ch) + "</td><td>" + esc(this.ymOf(o)) +
             "</td><td>" + esc(o["中古拟音"] || "") + "</td><td>" + esc(o["上古拟音"] || "") + "</tr>";
         });
+        html += this.ctrlRow(c, 4);
       });
       return html + "</tbody></table>";
     }
@@ -335,22 +362,24 @@ const P5 = {
       cols.map(c => "<th>" + esc(this.colLabel(c)) + "</th>").join("") + "</tr></thead><tbody>";
     r.chars.forEach(c => {
       if (!c.hits.length){
-        html += "<tr><td>" + esc(c.ch) + '</td><td colspan="' + cols.length +
+        html += '<tr class="p5-char-end"><td>' + esc(c.ch) + '</td><td colspan="' + cols.length +
           '" class="ds-err">' + esc(c.note) + "</td></tr>";
         return;
       }
-      c.hits.forEach((o, i) => {
-        const last = i === c.hits.length - 1;
-        const singleWithNote = last && c.note && c.hits.length === 1;
+      const idxs = this.shownIdx(c);
+      idxs.forEach((i, k) => {
+        const o = c.hits[i];
+        const singleWithNote = c.hits.length === 1 && c.note;
         const cls = [];
         if (i === 0 && c.note) cls.push("row-mixed");
-        if (last && !singleWithNote) cls.push("p5-char-end");
+        if (c.hits.length === 1 && k === idxs.length - 1 && !singleWithNote) cls.push("p5-char-end");
         html += "<tr" + (cls.length ? ' class="' + cls.join(" ") + '"' : "") + "><td>" + esc(c.ch) + "</td>" +
-          cols.map(k => "<td>" + esc(this.colVal(o, k)) + "</td>").join("") + "</tr>";
+          cols.map(kk => "<td>" + esc(this.colVal(o, kk)) + "</td>").join("") + "</tr>";
         if (i === 0 && c.note)
           html += '<tr class="row-mixed' + (singleWithNote ? " p5-char-end" : "") + '"><td colspan="' +
             (cols.length + 1) + '">↳ ' + esc(c.ch) + "：" + esc(c.note) + "</td></tr>";
       });
+      html += this.ctrlRow(c, cols.length + 1);
     });
     return html + "</tbody></table>";
   },
@@ -481,6 +510,17 @@ const P5 = {
       this.runBatch();
       this.render(el);
     });
+    res.querySelectorAll("[data-p5-pick]").forEach(sel =>
+      sel.addEventListener("change", () => {
+        this.state.chosen[sel.dataset.p5Pick] = parseInt(sel.value, 10) || 0;
+        this.render(el);
+      }));
+    res.querySelectorAll("[data-p5-tog]").forEach(b =>
+      b.addEventListener("click", () => {
+        const ch = b.dataset.p5Tog;
+        this.state.expanded[ch] = !this.state.expanded[ch];
+        this.render(el);
+      }));
     const xb = document.getElementById("p5-txt");
     if (xb) xb.addEventListener("click", () => this.exportTxt());
     const xl = document.getElementById("p5-xlsx");
@@ -526,9 +566,9 @@ registerPage({
   title: "辅助查询",
   tag: { text: "已开发 v0.13", cls: "tag-ok" },
   desc: "三种模式：<br>" +
-    "1. <b>单字查询</b>：最多 20 个字（空格可有可无；内置简→繁，简体自动转正字再查），列地位（逐条列出判定表全部读音，展示字段可勾选）或列拟音（拟音未录入，先留接口）；多音字一次列全；未收录时给简体正字与异体借音候选。<br>" +
-    "2. <b>反查</b>：按 韻/等/聲/攝/韻別/組/母/呼/五音/清濁/字母/韻圖等 组合筛选（全部下拉选框），列出库中所有符合条件的字与读音。<br>" +
-    "3. <b>批量注音</b>：粘贴 ≤3000 字文本，输出韵母与拟音（拟音接口预留）。<br>" +
+    "1. <b>单字查询</b>：最多 20 个字（内置简→繁），列出地位或拟音；多音字可选出想要的读音，并将其它折叠；未收录时给简体正字与异体借音候选。<br>" +
+    "2. <b>反查</b>：按音韵地位字段组合筛选，列出库中所有符合条件的字与读音。<br>" +
+    "3. <b>批量注音</b>：粘贴 ≤3000 字文本，输出拟音。<br>" +
     "结果可导出 Excel / TXT。本页只读数据，不写入任何数据文件。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
          "异体字表.csv", "简繁词组.csv"],
