@@ -119,49 +119,35 @@ check("简体「龙」能查到（经正字候选）", P5.state.result.chars[0].
       P5.state.result.chars[0].note);
 
 P5.state.tab = "filter";
-P5.state.flt = { vals: { N: true }, yun: "", she: "" };
+P5.state.flt = { "攝": "梗" };
 P5.runFilter();
-check("反查（判定值 N）有命中", P5.state.hits.length > 0, "命中 " + P5.state.hits.length);
-const allN = P5.state.hits.every(h => h["判定值"] === "N");
-check("反查结果全部是 N", allN);
+check("反查（摄=梗）有命中", P5.state.hits.length > 0, "命中 " + P5.state.hits.length);
+const allShe = P5.state.hits.every(h => h["攝"] === "梗");
+check("反查结果摄全部为梗", allShe);
 
-console.log("\n== 页6 · 押韵助手 ==");
+console.log("\n== 页6 · 押韵助手（雏形） ==");
 P6.buildJudge();
-P6.state.feet = [{ ch: "東", mark: "" }];
+P6.state.query = "東";
 P6.run();
-const rows6 = P6.state.rows;
-check("「東」有读音行", rows6 && rows6.length > 0);
-if (rows6 && rows6.length){
-  const b = rows6[0].base;
-  check("基准读音是東一東平类（平声、N）", b["韻"] === "東" && b["聲"] === "平",
-        b["音韻地位"]);
-  const same = rows6[0].same, she = rows6[0].she, val = rows6[0].val;
-  check("同韵档：全部同韵母", same.every(x => P6.ymOf(x) === P6.ymOf(b)),
-        "同韵母=" + P6.ymOf(b) + " 命中 " + same.length);
-  check("同摄档：全部同摄且韵母不同",
-        she.every(x => x["攝"] === b["攝"] && P6.ymOf(x) !== P6.ymOf(b)),
-        "命中 " + she.length);
-  check("同判定值档：全部同判定值且韵母不同",
-        val.every(x => x["判定值"] === b["判定值"] && P6.ymOf(x) !== P6.ymOf(b)),
-        "命中 " + val.length);
-  check("三档命中数递增（严格 ⊂ 同摄 ⊂ 同判定值）",
-        same.length <= she.length && she.length <= val.length,
-        same.length + " / " + she.length + " / " + val.length);
-  check("同韵档不含基准字本身", !same.some(x => x["查得字"] === "東"));
-  check("同韵档字数合理（数百量级）", same.length > 100 && same.length < 3000,
-        "命中 " + same.length);
+const r6 = P6.state.rows;
+check("「東」有读音行", !!r6 && r6.readings.length > 0);
+if (r6){
+  check("基准读音是東韵", r6.base && r6.base["韻"] === "東", r6.base ? r6.base["音韻地位"] : "");
+  check("同韵（严格）有字", r6.same.length > 0, "命中 " + r6.same.length);
+  const sameYmOk = r6.same.every(x => {
+    const o = P6.readingsOf(x.ch).find(oo => P6.markOf(oo) === x.mark);
+    return !o || P6.ymOf(o) === r6.baseYm;
+  });
+  check("同韵档全部同韵母", sameYmOk, "韵母=" + r6.baseYm);
+  check("同韵档不含韵脚本身", !r6.same.some(x => x.ch === "東"));
+  P6.state.sel = { "魂": true };
+  P6.run();
+  check("自选习惯：勾选「魂」能列出魂韵字",
+        P6.state.rows.custom.length > 0 &&
+        P6.state.rows.custom.every(x => x.ym === "魂"),
+        "命中 " + P6.state.rows.custom.length);
+  P6.state.sel = {};
 }
-
-/* 页2 口径切换：韵+等 应比判定口径更严 */
-P6.state.ymFine = true;
-P6.state.feet = [{ ch: "東", mark: "" }];
-P6.run();
-const fineSame = P6.state.rows[0].same.length;
-P6.state.ymFine = false;
-P6.run();
-const judgeSame = P6.state.rows[0].same.length;
-check("韵母口径可切换且页2 口径不更宽", fineSame <= judgeSame,
-      "页2口径 " + fineSame + " ≤ 判定口径 " + judgeSame);
 
 console.log("\n== 粘贴取韵脚 ==");
 const feet = P6.feetFromText("春花秋月何时了，\n往事知多少。\n小楼昨夜又东风，");

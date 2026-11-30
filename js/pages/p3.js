@@ -42,6 +42,7 @@ const p3idx = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? 99 : i; };
 const P3 = {
   method: "trad",        // trad | msoeg
   zhuangToEr: false,     // 庄组一律归二等（分组口径选项）
+  charGrp: {},           // 字级改组：字 → 组名（只影响该字的统计归属，不改整个韵母）
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
   gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
@@ -366,11 +367,16 @@ const P3 = {
         (this.sToMark(c.s) === curMark ? " selected" : "") + ">" +
         esc(P1.polyOptionLabel(c)) + "</option>").join("") + "</select>" +
       '<div class="btn-row" style="margin-top:8px"><button id="p3-ctx-ok">确定修改</button>' +
+      '<button id="p3-ctx-reset">恢复默认</button>' +
       '<button id="p3-ctx-cancel">取消</button></div>' +
       '<div class="mount-note" style="margin-top:4px">生效范围＝全部韵段；' +
       (this.src === "p1" ? "回写页1 多音字选择，页1/页2/页3 同步" : "仅改本页粘贴数据") + "</div>";
     menu.querySelector("#p3-ctx-close").onclick = () => menu.remove();
     menu.querySelector("#p3-ctx-cancel").onclick = () => menu.remove();
+    menu.querySelector("#p3-ctx-reset").onclick = () => {
+      menu.remove();
+      this.resetReadingOf(ch);
+    };
     menu.querySelector("#p3-ctx-ok").onclick = () => {
       const s = menu.querySelector("#p3-ctx-read").value;
       menu.remove();
@@ -500,12 +506,14 @@ const P3 = {
       hits.map(h => this.segLine(h)).join(""), ev);
   },
 
-  /* 右击字：把该字的韵母移到某个组（需已建组） */
+  /* 右击字：只改「这一个字」的组（字级改组，不动整个韵母） */
   showGroupMenu(ch, ev){
     if (!this.groups.length){ toast("先在「三、计算口径」里建好组（一键分组或添加组）"); return; }
     const item = this.segs.flatMap(s => s.items).find(x => x.ch === ch);
     if (!item || !item.ym){ toast("「" + ch + "」没有确定的韵母"); return; }
     const y = item.ym;
+    const cur = this.charGrp[ch] || "";
+    const gname = this.groups.find(g => g.items.indexOf(y) >= 0);
     const old = document.getElementById("p3-popmenu");
     if (old) old.remove();
     const menu = document.createElement("div");
@@ -513,25 +521,107 @@ const P3 = {
     menu.style.cssText = "position:fixed;z-index:60;background:#fffdf6;border:1px solid #d8d2c4;" +
       "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
       "line-height:1.7;max-width:min(520px,90vw);max-height:60vh;overflow:auto";
-    menu.innerHTML = '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) +
-      "」（韵母 " + esc(y) + "）移到组：" +
+    menu.innerHTML =
+      '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」（韵母 " + esc(y) + "）改组" +
       ' <button id="p3-pop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
-      this.groups.map((g, gi) =>
-        '<button class="p3-gpick" data-gi="' + gi + '">' + esc(g.name) + "</button>").join("") +
-      '<button class="p3-gpick" data-gi="-1">未分组</button>';
+      '只改这一个字：<select id="p3-gsel" style="min-width:200px">' +
+      '<option value="">（按韵母默认：' + esc(gname ? gname.name : "未分组") + "）</option>" +
+      this.groups.map(g => '<option value="' + esc(g.name) + '"' +
+        (cur === g.name ? " selected" : "") + ">" + esc(g.name) + "</option>").join("") +
+      "</select>" +
+      '<div class="btn-row" style="margin-top:8px"><button id="p3-gok" class="btn-primary">确定修改</button>' +
+      '<button id="p3-grst">恢复默认</button><button id="p3-gcancel">取消</button></div>' +
+      '<div class="mount-note" style="margin-top:4px">仅改本字在统计中的归属；同一韵母的其他字不变。</div>';
     document.body.appendChild(menu);
     menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
       window.innerWidth - (menu.offsetWidth + 24))) + "px";
     menu.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
       window.innerHeight - (menu.offsetHeight + 24))) + "px";
-    menu.querySelectorAll(".p3-gpick").forEach(b => b.onclick = () => {
-      const gi = parseInt(b.dataset.gi, 10);
-      this.moveUnitToGroup(y, gi);
-      const gname = gi >= 0 && this.groups[gi] ? this.groups[gi].name : "未分组";
-      menu.remove();
-      toast("「" + y + "」已移到 " + gname);
-    });
     menu.querySelector("#p3-pop-close").onclick = () => menu.remove();
+    menu.querySelector("#p3-gcancel").onclick = () => menu.remove();
+    menu.querySelector("#p3-gok").onclick = () => {
+      const v = menu.querySelector("#p3-gsel").value;
+      if (v) this.charGrp[ch] = v;
+      else delete this.charGrp[ch];
+      menu.remove();
+      this.stats = null;
+      this.renderMatrix();
+      toast(v ? "「" + ch + "」已改到组「" + v + "」" : "「" + ch + "」已恢复默认分组");
+    };
+    menu.querySelector("#p3-grst").onclick = () => {
+      delete this.charGrp[ch];
+      menu.remove();
+      this.stats = null;
+      this.renderMatrix();
+      toast("「" + ch + "」已恢复默认分组");
+    };
+  },
+
+  /* 恢复某字的默认读音（页1 来源：清掉该字的多音选择；文本来源：按判定表重新消歧） */
+  resetReadingOf(ch){
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
+      let n = 0;
+      P1.state.results.forEach(r => r.chars.forEach(c => {
+        if (c.ch === ch && P1.state.polyChoices[c.key] !== undefined){
+          delete P1.state.polyChoices[c.key]; n++;
+        }
+      }));
+      if (!n){ toast("「" + ch + "」没有改过的读音"); return; }
+      P1.recompute();
+      this.fromP1(true);
+      if (typeof P2Graph !== "undefined" && P2Graph.autoDone){
+        try{ P2Graph.buildFromP1(); }catch(e){ /* 页2 未挂载时忽略 */ }
+      }
+      toast("「" + ch + "」已恢复默认读音");
+    } else {
+      let n = 0;
+      this.segs.forEach(s => {
+        const raw = s.items.map(it => ({ ch: it.ch, mark: "" }));
+        const res = this.resolveSeg(raw);
+        s.items.forEach((it, i) => {
+          if (it.ch === ch){
+            it.ym = res[i].ym; it.mark = "";
+            it.yun = res[i].yun; it.deng = res[i].deng; it.zu = res[i].zu;
+            n++;
+          }
+        });
+      });
+      if (!n){ toast("没有找到该字"); return; }
+      this.stats = null;
+      this.renderSegs();
+      this.renderMatrix();
+      toast("「" + ch + "」已恢复默认读音");
+    }
+  },
+
+  /* 总体一键恢复 */
+  resetAllReadings(){
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state){
+      P1.state.polyChoices = {};
+      P1.recompute();
+      this.fromP1(true);
+      if (typeof P2Graph !== "undefined" && P2Graph.autoDone){
+        try{ P2Graph.buildFromP1(); }catch(e){ /* 页2 未挂载时忽略 */ }
+      }
+    } else {
+      this.segs.forEach(s => {
+        const raw = s.items.map(it => ({ ch: it.ch, mark: "" }));
+        const res = this.resolveSeg(raw);
+        s.items.forEach((it, i) => {
+          it.ym = res[i].ym; it.mark = "";
+          it.yun = res[i].yun; it.deng = res[i].deng; it.zu = res[i].zu;
+        });
+      });
+      this.afterData();
+    }
+    if (this.stats) this.compute();
+    toast("已一键恢复默认读音");
+  },
+  resetAllGroups(){
+    this.charGrp = {};
+    this.stats = null;
+    this.renderMatrix();
+    toast("已一键恢复默认分组（字级改组已全部清除）");
   },
 
   buildYmIndex(){
@@ -601,6 +691,24 @@ const P3 = {
       const ka = keyOf(a), kb = keyOf(b);
       return (ka[0] - kb[0]) || (ka[1] - kb[1]) || (ka[2] - kb[2]);
     });
+  },
+
+  /* 字级改组的“哨兵韵母”：某字的韵母在统计里并入指定组 */
+  effUnit(y, ch){
+    const g = (this.charGrp || {})[ch];
+    return (y && g) ? y + "\u0000" + g : y;
+  },
+  overrideUnits(gname){
+    const out = new Set();
+    this.segs.forEach(s => s.items.forEach(it => {
+      if (it.ch && it.ym && this.charGrp[it.ch] === gname)
+        out.add(it.ym + "\u0000" + gname);
+    }));
+    return Array.from(out);
+  },
+  hasOverrides(gname){
+    return this.segs.some(s => s.items.some(it =>
+      it.ch && it.ym && this.charGrp[it.ch] === gname));
   },
 
   /* ---------- 分组（韵部） ---------- */
@@ -692,7 +800,7 @@ const P3 = {
     const self = {}, mutual = {}, z = {}, cz = {};
     const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
     this.segs.forEach(s => {
-      const ys = s.items.map(it => it.ym || "");
+      const ys = s.items.map(it => it.ym ? this.effUnit(it.ym, it.ch) : "");
       const k = ys.length;
       if (this.unit === "yunzu"){
         /* 韵组：段内任意两韵脚互为一次相押；字次按韵组计（每组 2 字次） */
@@ -755,7 +863,9 @@ const P3 = {
     if (!segs.length){ toast("没有可用的韵段（韵脚字都没查到韵母）"); return; }
     const { self, mutual, z, csq } = this.collect();
 
-    const cols = this.groups.filter(g => g.items.length);
+    const cols = this.groups
+      .filter(g => g.items.length || this.hasOverrides(g.name))
+      .map(g => ({ name: g.name, items: g.items.concat(this.overrideUnits(g.name)) }));
     if (!cols.length){ toast("请先在下方分组面板把韵母拖进组（每组即矩阵的一列）"); return; }
 
     const rowUnits = this.rowMode === "group" ? cols
@@ -1152,15 +1262,20 @@ registerPage({
       "</div>" +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
-      '<button id="p3-exp">导出 Excel</button>' +
-      '<button id="p3-extxt">导出 TXT</button>' +
-      '<button id="p3-expimg">导出图片</button>' +
+      '<button id="p3-reset-read">一键恢复默认（读音）</button>' +
+      '<button id="p3-reset-grp">一键恢复默认（分组）</button>' +
       "</div>";
     el.appendChild(calc);
 
     const out = document.createElement("div");
     out.className = "panel";
-    out.innerHTML = "<h3>四、结果</h3><div id=\"p3-matrix\"></div>";
+    out.innerHTML = "<h3>四、结果</h3>" +
+      '<div id="p3-matrix"></div>' +
+      '<div class="btn-row" style="margin-top:10px">' +
+      '<button id="p3-exp">导出 Excel</button>' +
+      '<button id="p3-extxt">导出 TXT</button>' +
+      '<button id="p3-expimg">导出图片</button>' +
+      "</div>";
     el.appendChild(out);
 
     const grp = calc;   // 分组控件已并入「计算口径」面板
@@ -1213,9 +1328,11 @@ registerPage({
       P3.reunit();
       toast("庄组一律归二等：" + (P3.zhuangToEr ? "已开" : "已关") + "（韵母已重算，请检查分组）");
     });
-    calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
-    calc.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
-    calc.querySelector("#p3-expimg").addEventListener("click", () => P3.exportPNG());
+    out.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
+    out.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
+    out.querySelector("#p3-expimg").addEventListener("click", () => P3.exportPNG());
+    calc.querySelector("#p3-reset-read").addEventListener("click", () => P3.resetAllReadings());
+    calc.querySelector("#p3-reset-grp").addEventListener("click", () => P3.resetAllGroups());
 
     grp.querySelector("#p3-g-add").addEventListener("click", () => P3.addGroup());
     grp.querySelector("#p3-g-del").addEventListener("click", () => P3.delLastGroup());

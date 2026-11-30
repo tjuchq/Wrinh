@@ -1274,6 +1274,7 @@ const P2Graph = {
             '（当前 ' + esc(x.cur) + '）</option>').join("") + '</select>' +
           '<div class="btn-row" style="margin-top:8px">' +
           '<button id="p2-ctx-ok">确定修改</button>' +
+          '<button id="p2-ctx-reset">恢复默认</button>' +
           '<button id="p2-ctx-cancel">取消</button></div>' +
           '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏</div>'
         : '<div class="mount-note">判定表未收录该字读音，也无异体可借音，无法修改。</div>' +
@@ -1289,6 +1290,8 @@ const P2Graph = {
     if (cancel) cancel.onclick = () => this.hideCtxMenu();
     const xclose = menu.querySelector("#p2-ctx-close");
     if (xclose) xclose.onclick = () => this.hideCtxMenu();
+    const rst = menu.querySelector("#p2-ctx-reset");
+    if (rst) rst.onclick = () => { this.hideCtxMenu(); this.resetReadingOf(n.ch); };
     const ok = menu.querySelector("#p2-ctx-ok");
     if (ok) ok.onclick = () => {
       const s = menu.querySelector("#p2-ctx-read").value;
@@ -1297,6 +1300,28 @@ const P2Graph = {
       this.applyReadingChange(n.ch, s, scope, segIdx);
       this.hideCtxMenu();
     };
+  },
+
+  /* 恢复某字默认读音：页1 来源清掉该字的多音选择；粘贴来源取第一候选 */
+  resetReadingOf(ch){
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
+      let n = 0;
+      P1.state.results.forEach(r => r.chars.forEach(c => {
+        if (c.ch === ch && P1.state.polyChoices[c.key] !== undefined){
+          delete P1.state.polyChoices[c.key]; n++;
+        }
+      }));
+      if (!n){ toast("「" + ch + "」没有改过的读音"); return; }
+      P1.recompute();
+      this.buildFromSegs(P1.exportSegs(), P1.exportSegsMeta());
+      this.src = "p1";
+      toast("「" + ch + "」已恢复默认读音");
+    } else {
+      const j = (typeof P1 !== "undefined") ? P1.judgeChar(ch) : { candidates: [] };
+      const c0 = (j.candidates || [])[0];
+      if (!c0){ toast("「" + ch + "」无法恢复（判定表未收录）"); return; }
+      this.applyReadingChange(ch, c0.s, "all", -1);
+    }
   },
 
   hideCtxMenu(){
@@ -1478,8 +1503,8 @@ registerPage({
       '<input type="text" id="p2-mc-ch" placeholder="字" style="width:64px">' +
       '<span>改成</span>' +
       '<select id="p2-mc-color" style="min-width:150px"></select>' +
-      '<button id="p2-mc-set">设色</button>' +
-      '<button id="p2-mc-clear">清除</button>' +
+      '<button id="p2-mc-set">确认修改</button>' +
+      '<button id="p2-mc-clear">恢复默认</button>' +
       '<span class="mount-note" style="margin:0">颜色取自当前图例（组色），按字面匹配（同字异音分字时一并改）；清除后恢复自动着色</span>' +
       "</div>" +
       '<div class="stats-line" id="p2-stat"></div>' +

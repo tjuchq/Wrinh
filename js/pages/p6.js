@@ -1,40 +1,30 @@
 "use strict";
 /* ================================================================
- * js/pages/p6.js —— 页6 · 押韵助手（v0.11 新增）
+ * js/pages/p6.js —— 页6 · 押韵助手（v0.13 雏形版）
  *
- * 做什么：给出一个韵脚字（可来自手输 / 页1 结果 / 粘贴韵文），
- * 列出与它「可押韵」的字，并按宽严分三档：
+ * 定位：拟音与「邻韵默认表」尚未录入/设置，本页先给接口与雏形。
  *
- *   同韵（严格）  韵母相同。韵母口径两选：
- *                   · 判定口径（默认）：韵目；只有多等韵 東/庚/麻/歌 带切韵等
- *                   · 页2 口径：韻+等（東一 / 東三 分开）
- *   同摄          摄相同、韵母不同 —— 近体诗的邻韵通押
- *   同判定值      只按判定值相同 —— 鼻尾平 N / 上去 NQ、非鼻尾平 A / 上去 AQ、入声 Q
- *
- * 口径统一由页5（P5）提供，页1 / 页2 / 页5 / 页6 用同一套读音标识与韵母规则。
- *
- * 本页只读数据，不写入任何数据文件。
+ * 输入：一个韵脚字（只允许一个字；多输时取第一个）。
+ * 时代：切韵 / 盛唐 / 韵图 / 北宋 / 金蒙 / 中原 / 上古 / 战汉 / 东汉 /
+ *       魏晋 / 东晋 / 明清（拟音未录入，时代目前只作标记）。
+ * 三档：
+ *   同韵（严格）：与韵脚选定读音的韵母相同（判定口径：韵目，多等韵带等）；
+ *   邻韵（时代默认）：每个时代的默认邻韵表尚未设置 —— 占位接口；
+ *   自选习惯：从韵母清单里勾选若干韵母，列出这些韵母的全部字。
+ * 结果可导出 Excel。本页只读数据，不写入任何数据文件。
  * ================================================================ */
 
 const P6 = {
 
-  MODES: [
-    { id: "same", name: "同韵（严格）" },
-    { id: "she",  name: "同摄（邻韵通押）" },
-    { id: "val",  name: "同判定值（最宽）" }
-  ],
+  ERAS: ["切韵", "盛唐", "韵图", "北宋", "金蒙", "中原", "上古", "战汉", "东汉", "魏晋", "东晋", "明清"],
 
   state: {
-    query: "",            // 手输的韵脚字
-    mode: "same",         // 当前展示的档
-    ymFine: false,        // 韵母是否用页2 口径（韵+等）
-    feet: [],             // [{ch, mark}] 韵脚（mark = 页1 指定的读音标识，可空）
-    rows: null,           // 计算结果
-    focus: 0,             // 明细区当前展开的韵脚下标
-    src: "手动输入"
+    query: "",
+    era: "切韵",
+    baseIdx: 0,     // 韵脚多音时选第几个读音作基准
+    sel: {},        // 自选习惯：韵母 → bool
+    rows: null
   },
-
-  /* ---------- 索引 ---------- */
 
   buildJudge(){
     const map = new Map();
@@ -49,332 +39,193 @@ const P6 = {
     return map;
   },
 
-  /* 韵母：判定口径 / 页2 口径 */
-  ymOf(o){
-    if (this.state.ymFine) return (o["韻"] || "") + (o["等"] || "");
-    return (typeof P5 !== "undefined") ? P5.ymOf(o) : (o["韻"] || "");
+  ymOf(o){ return P5.ymOf(o); },
+  markOf(o){ return P5.markOf(o); },
+
+  allYms(){
+    if (this._yms) return this._yms;
+    const map = this.judgeMap || this.buildJudge();
+    const s = new Set();
+    map.forEach(rows => rows.forEach(o => { const y = this.ymOf(o); if (y) s.add(y); }));
+    this._yms = [...s].sort((a, b) => a.localeCompare(b, "zh"));
+    return this._yms;
   },
 
-  markOf(o){
-    return (typeof P5 !== "undefined") ? P5.markOf(o) : (o["韻"] || "") + (o["聲"] || "");
+  readingsOf(ch){
+    const map = this.judgeMap || this.buildJudge();
+    return (map.get(ch) || []).slice();
   },
 
-  /* ---------- 取韵脚 ---------- */
-
-  splitQuery(s){
-    const out = [], seen = new Set();
-    (s || "").split(/[\s,，、;；]+/).forEach(t => {
-      if (!t) return;
-      if (!seen.has(t)){ seen.add(t); out.push(t); }
-    });
-    return out;
-  },
-
-  /* 粘贴韵文：每行取行尾标点之前的最后一个汉字 */
+  /* 兼容旧接口：粘贴韵文取行尾韵脚（本页只用第一个字，但保留给自测/复用） */
   feetFromText(text){
     const out = [];
     (text || "").split(/\r\n|\r|\n/).forEach(line => {
-      /* 末个汉字 + 其后全是标点/空白 → 该汉字即行尾韵脚 */
       const m = line.match(/([㐀-鿿])[^㐀-鿿]*$/);
       if (m) out.push({ ch: m[1], mark: "" });
     });
     return out;
   },
 
-  /* 页1 结果：每段取最后一个字（韵脚）；多音字带页1 选定的读音标识 */
-  feetFromP1(){
-    if (typeof P1 === "undefined" || !P1.state || !P1.state.results){
-      toast("页1还没有处理结果：请先到页1「开始处理」");
-      return null;
-    }
-    let segs;
-    try { segs = P1.exportSegs(); }
-    catch(e){ toast("页1导出失败：" + e); return null; }
-    if (!segs || !segs.length){ toast("页1当前筛选下没有韵段"); return null; }
-    const out = [];
-    segs.forEach(sg => {
-      if (!sg || !sg.length) return;
-      const last = sg[sg.length - 1];
-      out.push({ ch: last.ch, mark: last.val || "" });
-    });
-    return out;
-  },
-
-  /* ---------- 计算 ---------- */
-
-  /* 一个韵脚字 -> 它在判定表里的全部读音（页1 指定了读音时优先该读音） */
-  readingsOf(foot){
-    const map = this.judgeMap || this.buildJudge();
-    const rows = (map.get(foot.ch) || []).slice();
-    if (!rows.length) return [];
-    if (foot.mark){
-      const hit = rows.filter(o => this.markOf(o) === foot.mark);
-      if (hit.length) return hit;
-    }
-    return rows;
-  },
-
-  /* 按当前模式取出与基准读音「可押」的所有行（去重同一字） */
-  rhymeOf(base, mode){
+  collectByYm(ym, skipCh){
     const map = this.judgeMap || this.buildJudge();
     const out = [];
     map.forEach((rows, ch) => {
-      if (ch === base["字"]) return;
+      if (skipCh && ch === skipCh) return;
       rows.forEach(o => {
-        let ok = false;
-        if (mode === "same") ok = (this.ymOf(o) === this.ymOf(base));
-        else if (mode === "she") ok = (!!o["攝"] && o["攝"] === base["攝"] &&
-                                     this.ymOf(o) !== this.ymOf(base));
-        else if (mode === "val") ok = (!!o["判定值"] && o["判定值"] === base["判定值"] &&
-                                      this.ymOf(o) !== this.ymOf(base));
-        if (ok) out.push(Object.assign({ "查得字": ch }, o));
+        if (this.ymOf(o) === ym) out.push({ ch, mark: this.markOf(o) });
       });
     });
-    out.sort((a, b) => {
-      if (a["韻"] !== b["韻"]) return (a["韻"] || "").localeCompare(b["韻"] || "", "zh");
-      if (a["判定值"] !== b["判定值"]) return (a["判定值"] || "").localeCompare(b["判定值"] || "");
-      return (a["查得字"] || "").localeCompare(b["查得字"] || "", "zh");
+    /* 同字同标识去重 */
+    const seen = new Set();
+    return out.filter(x => {
+      const k = x.ch + "|" + x.mark;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
     });
-    /* 同一字在同一模式里可能多读音都合格，去重到「字」级但保留首个 */
-    const seen = new Set(), dedup = [];
-    out.forEach(o => {
-      if (seen.has(o["查得字"])) return;
-      seen.add(o["查得字"]);
-      dedup.push(o);
-    });
-    return dedup;
   },
 
   run(){
-    const feet = this.state.feet;
-    if (!feet.length){ this.state.rows = null; return; }
-    const rows = [];
-    feet.forEach(f => {
-      const readings = this.readingsOf(f);
-      if (!readings.length){
-        rows.push({ foot: f, base: null, same: [], she: [], val: [] });
-        return;
-      }
-      readings.forEach(base => {
-        rows.push({
-          foot: f, base: base,
-          same: this.rhymeOf(base, "same"),
-          she:  this.rhymeOf(base, "she"),
-          val:  this.rhymeOf(base, "val")
-        });
-      });
+    const q = (this.state.query || "").trim();
+    const chs = Array.from(q).filter(ch => /[\u3400-\u9fff\uf900-\ufaff]/.test(ch));
+    if (!chs.length){ toast("请输入一个韵脚字"); return; }
+    if (chs.length > 1) toast("只取第一个字作韵脚");
+    const ch = chs[0];
+    const readings = this.readingsOf(ch);
+    const base = readings[this.state.baseIdx] || readings[0] || null;
+    const baseYm = base ? this.ymOf(base) : "";
+    const same = baseYm ? this.collectByYm(baseYm, ch) : [];
+    /* 自选习惯：勾选的韵母 → 字 */
+    const custom = [];
+    const map = this.judgeMap || this.buildJudge();
+    Object.keys(this.state.sel).forEach(ym => {
+      if (!this.state.sel[ym]) return;
+      map.forEach((rows, c2) => rows.forEach(o => {
+        if (this.ymOf(o) === ym) custom.push({ ch: c2, ym, mark: this.markOf(o) });
+      }));
     });
-    this.state.rows = rows;
-    this.state.focus = 0;
+    const seen = new Set();
+    const customU = custom.filter(x => {
+      const k = x.ym + "|" + x.ch + "|" + x.mark;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    this.state.rows = { ch, readings, base, baseYm, same, custom: customU };
   },
 
-  /* ---------- 导出 ---------- */
-
-  toXlsx(){
-    if (!this.state.rows || !this.state.rows.length){ toast("没有可导出的结果"); return; }
-    const sheets = [];
-    const head = ["韵脚字", "读音标识", "判定值", "韵母", "韻", "等", "聲", "攝",
-                  "同韵字数", "同摄字数", "同判定值字数"];
-    const rows = [head];
-    this.state.rows.forEach(r => {
-      if (!r.base){
-        rows.push([r.foot.ch, "（判定表未收录）", "", "", "", "", "", "", 0, 0, 0]);
-        return;
+  exportXlsx(){
+    const r = this.state.rows;
+    if (!r){ toast("先计算再导出"); return; }
+    const mk = (title, list) => {
+      const rows = [[title]];
+      if (!list.length) rows.push(["（无）"]);
+      else {
+        rows.push(["字", "读音标识"]);
+        list.forEach(x => rows.push([x.ch, x.mark]));
       }
-      rows.push([r.foot.ch, this.markOf(r.base), r.base["判定值"], this.ymOf(r.base),
-                 r.base["韻"], r.base["等"], r.base["聲"], r.base["攝"],
-                 r.same.length, r.she.length, r.val.length]);
-    });
-    sheets.push({ name: "押韵概览", rows: rows });
-
-    /* 明细：每个韵脚读音一张表（按韵目分组） */
-    const cur = this.state.mode;
-    const dHead = ["韵脚字", "韵目", "判定值", "字"];
-    const dRows = [dHead];
-    this.state.rows.forEach(r => {
-      if (!r.base) return;
-      const list = r[cur] || [];
-      const byYun = new Map();
-      list.forEach(o => {
-        const k = (o["韻"] || "?") + "｜" + (o["判定值"] || "");
-        if (!byYun.has(k)) byYun.set(k, []);
-        byYun.get(k).push(o["查得字"]);
-      });
-      byYun.forEach((chars, k) => {
-        const p = k.split("｜");
-        dRows.push([r.foot.ch, p[0], p[1], chars.join("　")]);
-      });
-    });
-    sheets.push({ name: "押韵明细-" + cur, rows: dRows });
-
+      return rows;
+    };
+    const sheets = [
+      { name: "同韵严格", rows: mk("韵脚 " + r.ch + "（" + (r.base ? this.markOf(r.base) : "未定") +
+        "，韵母 " + r.baseYm + "）—— 同韵（严格）", r.same) },
+      { name: "邻韵", rows: mk("邻韵（时代默认）：「" + this.state.era + "」的默认邻韵表尚未设置", []) },
+      { name: "自选习惯", rows: mk("自选习惯（勾选韵母）", r.custom) }
+    ];
     downloadFile("押韵助手_" + stamp() + ".xlsx", makeXlsx(sheets),
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   },
 
-  /* ---------- 渲染 ---------- */
-
-  charsOf(list, limit){
-    if (!list.length) return "—";
-    const s = list.map(o => o["查得字"]).join(" ");
-    return list.length > limit ? s.slice(0, 80) + " …（共 " + list.length + " 字）" : s;
-  },
-
-  renderOverview(){
-    const rows = this.state.rows;
-    if (!rows || !rows.length)
-      return '<div class="ds-empty">输入韵脚字，或从页1 / 粘贴韵文取韵脚。</div>';
-    let html = "<table><thead><tr>" +
-      ["韵脚", "读音标识", "判定值", "韵母", "攝", "同韵（严格）", "同摄", "同判定值"]
-        .map(h => "<th>" + h + "</th>").join("") + "</tr></thead><tbody>";
-    rows.forEach((r, i) => {
-      if (!r.base){
-        html += '<tr class="row-mixed"><td>' + esc(r.foot.ch) +
-                "</td><td colspan=\"7\">判定表未收录</td></tr>";
-        return;
-      }
-      const mk = (list) => list.length
-        ? '<b>' + list.length + '</b> 字：' + esc(this.charsOf(list, 40))
-        : "—";
-      html += "<tr" + (i === this.state.focus ? ' class="row-mixed"' : "") +
-              ' data-p6-i="' + i + '" style="cursor:pointer">' +
-              "<td>" + esc(r.foot.ch) + "</td>" +
-              "<td>" + esc(this.markOf(r.base)) + "</td>" +
-              "<td>" + esc(r.base["判定值"]) + "</td>" +
-              "<td>" + esc(this.ymOf(r.base)) + "</td>" +
-              "<td>" + esc(r.base["攝"]) + "</td>" +
-              "<td>" + mk(r.same) + "</td>" +
-              "<td>" + mk(r.she) + "</td>" +
-              "<td>" + mk(r.val) + "</td>" + "</tr>";
-    });
-    html += "</tbody></table>";
-    return html;
-  },
-
-  renderDetail(){
-    const rows = this.state.rows;
-    if (!rows || !rows.length) return "";
-    const r = rows[this.state.focus];
-    if (!r || !r.base) return "";
-    const cur = this.state.mode;
-    const list = r[cur] || [];
-    if (!list.length) return '<div class="ds-empty">该档下没有可押的字。</div>';
-    const byYun = new Map();
-    list.forEach(o => {
-      const k = (o["韻"] || "?") + "｜" + (o["判定值"] || "");
-      if (!byYun.has(k)) byYun.set(k, []);
-      byYun.get(k).push(o["查得字"]);
-    });
-    let html = '<div class="stats-line">韵脚「' + esc(r.foot.ch) + "」·" +
-      esc(this.markOf(r.base)) + " · 判定值 " + esc(r.base["判定值"]) +
-      " · 韵母 " + esc(this.ymOf(r.base)) + " · 摄 " + esc(r.base["攝"]) +
-      "　→　" + esc(this.MODES.find(m => m.id === cur).name) +
-      "，共 " + list.length + " 字</div>";
-    html += "<table><thead><tr><th>韵目</th><th>判定值</th><th>字</th></tr></thead><tbody>";
-    byYun.forEach((chars, k) => {
-      const p = k.split("｜");
-      html += "<tr><td>" + esc(p[0]) + "</td><td>" + esc(p[1]) + "</td><td>" +
-              esc(chars.join("　")) + "</td></tr>";
-    });
-    html += "</tbody></table>";
-    return html;
+  chipList(list){
+    if (!list.length) return '<div class="mount-note">（无）</div>';
+    return '<div class="yg-wrap">' + list.map(x =>
+      '<span class="chip">' + esc(x.ch) + (x.mark ? '<i class="p3-mk">' + esc(x.mark) + "</i>" : "") +
+      "</span>").join("") + "</div>";
   },
 
   render(el){
     const out = document.getElementById("p6-out");
     if (!out) return;
+    const r = this.state.rows;
+    const eraOpts = this.ERAS.map(e =>
+      '<option value="' + esc(e) + '"' + (this.state.era === e ? " selected" : "") + ">" +
+      esc(e) + (e === "切韵" ? "" : "（拟音未录入）") + "</option>").join("");
+    let readOpts = "";
+    if (r && r.readings.length > 1){
+      readOpts = '<label>基准读音：<select id="p6-base">' +
+        r.readings.map((o, i) => '<option value="' + i + '"' +
+          (i === this.state.baseIdx ? " selected" : "") + ">" +
+          esc(this.markOf(o)) + "（" + esc(o["音韻地位"] || "") + "）</option>").join("") +
+        "</select></label>";
+    }
 
-    const modeOpts = this.MODES.map(m =>
-      '<option value="' + m.id + '"' + (this.state.mode === m.id ? " selected" : "") +
-      ">" + m.name + "</option>").join("");
+    const yms = this.allYms();
+    const sel = this.state.sel;
 
-    const ctrl = document.createElement("div");
-    ctrl.className = "panel";
-    ctrl.id = "p6-controls";
-    ctrl.innerHTML =
-      '<div class="opt-row">' +
-      '<button id="p6-fromp1" class="btn-primary">用页1结果取韵脚</button>' +
-      '<button id="p6-pastebtn">粘贴韵文取韵脚…</button>' +
-      "</div>" +
-      '<textarea id="p6-paste" class="input-box" style="min-height:100px;display:none" ' +
-      'placeholder="粘贴韵文，每行取行尾标点之前的最后一个汉字作韵脚"></textarea>' +
-      '<div class="btn-row" id="p6-paste-actions" style="display:none">' +
-      '<button id="p6-take" class="btn-primary">取韵脚</button></div>' +
-      '<div class="fmt-box" style="margin-top:12px">' +
-      '<input id="p6-q" type="text" style="width:100%;padding:8px;border:1px solid var(--line);' +
-      'border-radius:8px;font-size:17px" placeholder="输入韵脚字，空格分隔。例：风 中" value="' +
-      esc(this.state.query) + '"></div>' +
-      '<div class="btn-row">' +
-      '<button id="p6-run" class="btn-primary">查可押韵</button>' +
+    let ctrl = '<div class="stats-line">拟音与「邻韵默认表」尚未录入/设置，本页为接口雏形：同韵可算，邻韵占位，自选习惯可用。</div>' +
+      '<div class="opt-row" style="flex-wrap:wrap;gap:10px">' +
+      '<label>韵脚：<input id="p6-ch" type="text" maxlength="4" style="width:70px;text-align:center" value="' + esc(this.state.query) + '"></label>' +
+      '<label>拟音时代：<select id="p6-era">' + eraOpts + "</select></label>" +
+      readOpts +
+      '<button id="p6-run" class="btn-primary">计算</button>' +
       '<button id="p6-xlsx">导出 Excel</button>' +
-      '<button id="p6-clear">清空</button>' +
-      "</div>" +
-      '<div class="opt-row" style="margin-top:12px">' +
-      '<label>档位：<select id="p6-mode">' + modeOpts + "</select></label>" +
-      '<label><input type="checkbox" id="p6-fine"' +
-      (this.state.ymFine ? " checked" : "") + "> 韵母用页2口径（韻+等）</label>" +
-      "</div>" +
-      '<div class="mount-note">来源：' + esc(this.state.src) +
-      "　韵脚 " + this.state.feet.length + " 个。档位只影响下方明细区，概览表三档并列。</div>";
+      "</div>";
 
     const old = document.getElementById("p6-controls");
-    if (old) old.replaceWith(ctrl); else out.parentNode.insertBefore(ctrl, out);
+    const ctrlEl = document.createElement("div");
+    ctrlEl.id = "p6-controls";
+    ctrlEl.className = "panel";
+    ctrlEl.innerHTML = ctrl;
+    if (old) old.replaceWith(ctrlEl); else out.parentNode.insertBefore(ctrlEl, out);
 
+    let body;
+    if (!r){
+      body = '<div class="ds-empty">输入一个韵脚字 → 选时代 → 点「计算」。</div>';
+    } else {
+      body =
+        '<div class="stats-line">韵脚「' + esc(r.ch) + "」" +
+        (r.base ? "（基准读音 " + esc(this.markOf(r.base)) + "，韵母 " + esc(r.baseYm) + "）" : "") +
+        "　·　同韵 " + r.same.length + " 字　·　自选习惯 " + r.custom.length + " 条</div>" +
+        "<h3>同韵（严格）</h3>" + this.chipList(r.same) +
+        "<h3 style=\"margin-top:14px\">邻韵（时代默认）</h3>" +
+        '<div class="mount-note">「' + esc(this.state.era) + "」的默认邻韵表尚未设置——这是接口占位，设置后在此列出邻韵字。</div>" +
+        "<h3 style=\"margin-top:14px\">自选习惯（勾选韵母）</h3>" +
+        '<div class="opt-row" style="flex-wrap:wrap;gap:2px">' +
+        yms.map(y => '<label style="margin-right:8px"><input type="checkbox" data-p6-ym="' + esc(y) + '"' +
+          (sel[y] ? " checked" : "") + "> " + esc(y) + "</label>").join("") +
+        "</div>" + this.chipList(r.custom);
+    }
     const res = document.createElement("div");
     res.id = "p6-result";
-    res.innerHTML = this.renderOverview() + this.renderDetail();
+    res.innerHTML = body;
     const oldr = document.getElementById("p6-result");
     if (oldr) oldr.replaceWith(res); else out.replaceWith(res);
 
     /* 事件 */
-    const q = document.getElementById("p6-q");
-    q.addEventListener("keydown", e => {
-      if (e.key === "Enter"){
-        this.state.query = q.value;
-        this.state.feet = this.splitQuery(q.value).map(c => ({ ch: c, mark: "" }));
-        this.state.src = "手动输入";
-        this.run(); this.render(el);
-      }
+    const run = () => {
+      P6.state.query = document.getElementById("p6-ch").value;
+      P6.state.era = document.getElementById("p6-era").value;
+      const bs = document.getElementById("p6-base");
+      if (bs) P6.state.baseIdx = parseInt(bs.value, 10) || 0;
+      P6.run();
+      P6.render(el);
+    };
+    document.getElementById("p6-run").addEventListener("click", run);
+    document.getElementById("p6-xlsx").addEventListener("click", () => P6.exportXlsx());
+    const ch = document.getElementById("p6-ch");
+    ch.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+    const era = document.getElementById("p6-era");
+    era.addEventListener("change", () => { P6.state.era = era.value; P6.state.rows = null; P6.render(el); });
+    const bs = document.getElementById("p6-base");
+    if (bs) bs.addEventListener("change", () => {
+      P6.state.baseIdx = parseInt(bs.value, 10) || 0;
+      P6.run();
+      P6.render(el);
     });
-    document.getElementById("p6-run").addEventListener("click", () => {
-      this.state.query = q.value;
-      this.state.feet = this.splitQuery(q.value).map(c => ({ ch: c, mark: "" }));
-      this.state.src = "手动输入";
-      this.run(); this.render(el);
-    });
-    document.getElementById("p6-fromp1").addEventListener("click", () => {
-      const feet = this.feetFromP1();
-      if (!feet) return;
-      this.state.feet = feet;
-      this.state.src = "页1 结果";
-      this.run(); this.render(el);
-    });
-    const pb = document.getElementById("p6-pastebtn");
-    pb.addEventListener("click", () => {
-      const t = document.getElementById("p6-paste");
-      const a = document.getElementById("p6-paste-actions");
-      t.style.display = t.style.display === "none" ? "block" : "none";
-      a.style.display = t.style.display === "none" ? "none" : "flex";
-    });
-    document.getElementById("p6-take").addEventListener("click", () => {
-      const t = document.getElementById("p6-paste").value;
-      this.state.feet = this.feetFromText(t);
-      this.state.src = "粘贴韵文";
-      this.run(); this.render(el);
-    });
-    document.getElementById("p6-mode").addEventListener("change", e => {
-      this.state.mode = e.target.value; this.render(el);
-    });
-    document.getElementById("p6-fine").addEventListener("change", e => {
-      this.state.ymFine = e.target.checked; this.run(); this.render(el);
-    });
-    document.getElementById("p6-xlsx").addEventListener("click", () => this.toXlsx());
-    document.getElementById("p6-clear").addEventListener("click", () => {
-      this.state.feet = []; this.state.rows = null; this.state.query = ""; this.render(el);
-    });
-    res.querySelectorAll("tr[data-p6-i]").forEach(tr =>
-      tr.addEventListener("click", () => {
-        this.state.focus = Number(tr.dataset.p6I);
-        this.render(el);
+    ctrlEl.querySelectorAll("[data-p6-ym]").forEach(cb =>
+      cb.addEventListener("change", () => {
+        P6.state.sel[cb.dataset.p6Ym] = cb.checked;
+        if (P6.state.rows){ P6.run(); P6.render(el); }
       }));
   }
 };
@@ -384,18 +235,20 @@ registerPage({
   id: "p6",
   nav: "⑥ 押韵助手",
   title: "押韵助手",
-  tag: { text: "已开发 v0.11", cls: "tag-ok" },
-  desc: "1. 给出韵脚字，列出与它可押韵的字，分三档：<b>同韵（严格）</b>／<b>同摄</b>（近体诗邻韵通押）／<b>同判定值</b>（最宽）；<br>2. 韵脚可来自手输、从页1 结果取（每段末字，多音字沿用页1 选定的读音）、或粘贴韵文自动取行尾韵脚；<br>3. 概览表三档并列，点任一行看明细（按韵目分组）；结果可导出 Excel。韵母口径两选：判定口径（韵目，多等韵 東/庚/麻/歌 带切韵等）与页2 口径（韻+等）。本页只读数据，不写入任何数据文件。",
-  deps: ["中古韵字判定表.csv"],
+  tag: { text: "雏形 v0.13", cls: "tag-plan" },
+  desc: "给出<b>一个韵脚字</b>（只允许一个字），选择拟音时代，列出与它可押韵的字，分三档：" +
+    "① <b>同韵（严格）</b>：韵母相同（韵目，多等韵带切韵等）；" +
+    "② <b>邻韵（时代默认）</b>：每个时代的默认邻韵表尚未设置——接口占位；" +
+    "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，列出这些韵母的全部字。" +
+    "<br>拟音数据尚未录入，时代目前只作标记。结果可导出 Excel。本页只读数据，不写入任何数据文件。",
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
 
   mount(el){
     el.innerHTML = "";
     el.appendChild(buildHead(this));
     const panel = document.createElement("div");
     panel.className = "panel";
-    panel.innerHTML = '<div class="mount-note">判定值口径：鼻尾平 N、上去 NQ；' +
-      '非鼻尾平 A、上去 AQ；入声 Q。「同判定值」档最宽，可能给出跨摄的字，' +
-      '是否可用需自行判断；拟音列全空，本页不给音值。</div>';
+    panel.innerHTML = '<div class="mount-note">拟音与邻韵默认表尚未录入，本页先给接口与雏形。</div>';
     el.appendChild(panel);
     const out = document.createElement("div");
     out.id = "p6-out";
