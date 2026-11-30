@@ -179,6 +179,11 @@ input[type="number"]{font-size:16px}
 /* 阶梯形双曲线：左右以对角为轴对称同色；对角＝蓝档、横杠＝红档，阶梯线分界 */
 .p3-mt td.p3-diag{background:rgb(238,255,255);color:#1c3f80;font-weight:600}
 .p3-mt tbody th[data-g]{cursor:grab;user-select:none}
+.p3-handle{cursor:grab;padding-right:6px;color:#8a857a;user-select:none}
+.p3-mt thead th{border-bottom:2px solid #3f3a32}
+.p3-mt th:nth-child(2), .p3-mt td:nth-child(2){border-right:2px solid #3f3a32}
+.p3-mt .p3-line-top{border-top:2px solid #3f3a32}
+.p3-mt .p3-line-left{border-left:2px solid #3f3a32}
 .p3-mt tbody th.p3-dragging{opacity:.55;background:#e8e2d2 !important}
 .p3-ch.p3-hl{background:#ffe3e3;border-color:#e0a3a3}
 /* 页5：每个字的读音块之间用黑实线分隔 */

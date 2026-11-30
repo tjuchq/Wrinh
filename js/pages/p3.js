@@ -1096,15 +1096,22 @@ const P3 = {
       " 段 · 行列=韵部组 · 左下＝韵次 · 右上＝离合指数</div>";
 
     /* 主表：阶梯形双曲线（左下=韵次，右上=离合指数） */
+    this.rowLines = this.rowLines || new Set();
     html += '<div style="overflow:auto;max-height:68vh"><table class="p3-mt"><thead><tr>' +
       "<th>韵部</th><th>字次</th>" +
-      st.cols.map(c => "<th>" + esc(c.name) + "</th>").join("") +
+      st.cols.map((c, ci) => "<th" + (this.rowLines.has(ci) ? ' class="p3-line-left"' : "") +
+        ">" + esc(c.name) + "</th>").join("") +
       "</tr></thead><tbody>";
     st.rows.forEach((r, ri) => {
-      html += '<tr><th draggable="true" data-g="' + ri + '" title="拖动可调行/列顺序">' +
-        esc(r.name) + '</th><td class="p3-z">' + r.z + "</td>";
+      const lt = this.rowLines.has(ri) ? " p3-line-top" : "";
+      html += '<tr><th class="p3-rh' + lt + '" data-g="' + ri +
+        '" title="按住 ≡ 上下拖动调顺序；右键＝加/去细黑分隔线">' +
+        '<span class="p3-handle" title="按住上下拖动">≡</span>' + esc(r.name) + '</th>' +
+        '<td class="p3-z' + lt + '">' + r.z + "</td>";
       r.cells.forEach((cell, ci) => {
         let cls = "p3-cell", style = "", text;
+        if (this.rowLines.has(ri)) cls += " p3-line-top";
+        if (this.rowLines.has(ci)) cls += " p3-line-left";
         if (tri && ci > ri){
           /* 右上三角：指数区。有数据按 50/90 三档；无互押＝红底横杠（同 I<50 红） */
           cls += " p3-i" + (ci === ri + 1 ? " p3-edge" : "");
@@ -1128,7 +1135,8 @@ const P3 = {
       });
       html += "</tr>";
     });
-    html += "</tbody></table></div>";
+    html += "</tbody></table></div>" +
+      '<div class="mount-note" style="margin-top:6px">拖动行头「≡」上下调整顺序（列随行同步）；右键行头＝加/去该行（及对应列）的细黑分隔线；右键数据格＝看该两韵同押的韵段。</div>';
 
     host.innerHTML = html;
   },
@@ -1542,6 +1550,18 @@ registerPage({
     const matrixHost = document.getElementById("p3-matrix");
     if (matrixHost){
       matrixHost.addEventListener("contextmenu", ev => {
+        const th = ev.target.closest("th.p3-rh");
+        if (th){
+          ev.preventDefault();
+          const ri = parseInt(th.dataset.g, 10);
+          P3.rowLines = P3.rowLines || new Set();
+          if (P3.rowLines.has(ri)) P3.rowLines.delete(ri); else P3.rowLines.add(ri);
+          P3.renderMatrix();
+          toast(P3.rowLines.has(ri)
+            ? "已给第 " + (ri + 1) + " 行（含对应列）加细黑分隔线"
+            : "已移除第 " + (ri + 1) + " 行的分隔线");
+          return;
+        }
         const td = ev.target.closest("td.p3-cell");
         if (!td || td.dataset.ri === undefined) return;
         ev.preventDefault();
@@ -1564,7 +1584,12 @@ registerPage({
         document.body.style.cursor = "";
         matrixHost.querySelectorAll("th.p3-dragging").forEach(x => x.classList.remove("p3-dragging"));
         const el = document.elementFromPoint(ev.clientX, ev.clientY);
-        const target = el && el.closest ? el.closest("th[data-g]") : null;
+        let target = el && el.closest ? el.closest("th[data-g]") : null;
+        if (!target && el && el.closest){
+          const tr = el.closest("tr");
+          const th2 = tr ? tr.querySelector("th[data-g]") : null;
+          if (th2) target = th2;
+        }
         if (target){
           const to = parseInt(target.dataset.g, 10);
           if (isFinite(to) && to !== from) P3.moveGroup(from, to);
