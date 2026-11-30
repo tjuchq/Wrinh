@@ -46,12 +46,16 @@ const P3 = {
   method: "trad",        // trad | msoeg
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
+  gran: "deng",          // deng（韵+等）| zhuang（韵+等，莊/知/照再细分）| yun（韵目）
+  src: "",               // 数据来源：p1 | text
   segs: [],              // [{title, items:[{ch, ym}]}]
   groups: [],            // [{name, items:[韵母]}]
   pool: [],              // 未分组韵母（有序）
   stats: null,
   ymOrder: [],
   ymInfo: {},
+  unitOrder: [],
+  unitInfo: {},
   charMap: null,
   _dragFrom: undefined,
 
@@ -87,29 +91,14 @@ const P3 = {
       const items = [];
       const re = /([\u3400-\u9fff\uf900-\ufaff])(?:\[([^\[\]]*)\])?/g;
       let m;
+      const rawItems = [];
       while ((m = re.exec(line))){
-        const ch = m[1], mark = (m[2] || "").trim();
-        if (mark.length >= 2){                  // 韵段里显式标了读音
-          items.push({ ch, ym: this.normYm(mark.slice(0, -1)), mark });
-        } else {
-          items.push({ ch, cands: this.lookupCands(ch), mark });
-        }
+        rawItems.push({ ch: m[1], mark: (m[2] || "").trim() });
       }
-      if (!items.length) continue;
-      /* 段内消歧：多音字按段内多数「摄」挑读音（如 行→庚、射→清入）；逐字可在韵段明细里再改 */
-      const sheCnt = {};
-      items.forEach(it => {
-        const she = it.ym ? this.sheOfYm(it.ym) : (it.cands[0] && it.cands[0].she);
-        if (she) sheCnt[she] = (sheCnt[she] || 0) + 1;
-      });
-      let maj = "";
-      Object.keys(sheCnt).forEach(k => { if (!maj || sheCnt[k] > sheCnt[maj]) maj = k; });
-      items.forEach(it => {
-        if (it.ym) return;
-        const pick = (maj && it.cands.find(c => c.she === maj)) || it.cands[0];
-        it.ym = pick ? pick.ym : "";
-        delete it.cands;
-      });
+      if (!rawItems.length) continue;
+      /* 段内消歧：多音字取「段内支持数」最高的读音（同段韵脚同韵部）；
+         逐字仍可在韵段明细里再改 */
+      this.resolveSeg(rawItems).forEach(it => items.push(it));
       segs.push({ title: line.slice(0, 24), items });
     }
     if (!segs.length){ toast("没有解析到韵段（每行至少一个汉字）"); return false; }
@@ -128,19 +117,63 @@ const P3 = {
 
   lookupYm(ch){
     const l = this.lookupCands(ch);
-    return l.length ? l[0].ym : "";
+    if (!l.length) return "";
+    const c = l[0];
+    return this.unitKey(c.yun, c.deng, c.zu);
   },
 
-  /* 候选读音：先查本字，查不到再借简繁 / 异体候选（页1 的转换表） */
+  /* 段内读音消歧：同一韵段的韵脚应属同一韵部。
+     先取「本段支持数」最高的单位（有多少个字的候选读音落在该单位），
+     落在该单位的字一律取该读音；不在其中的字取自己的第一候选。 */
+  resolveSeg(raw){
+    const cands = raw.map(it => {
+      if (it.mark && it.mark.length >= 2)
+        return [{ ym: this.normYm(it.mark.slice(0, -1)), yun: "", deng: "", zu: "" }];
+      return this.lookupCands(it.ch).map(c => ({
+        ym: this.unitKey(c.yun, c.deng, c.zu),
+        yun: c.yun, deng: c.deng, zu: c.zu }));
+    });
+    const cnt = {};
+    cands.forEach(list => {
+      const set = new Set(list.map(c => c.ym));
+      set.forEach(u => { cnt[u] = (cnt[u] || 0) + 1; });
+    });
+    let top = "";
+    Object.keys(cnt).forEach(u => { if (!top || cnt[u] > cnt[top]) top = u; });
+    return raw.map((it, i) => {
+      const list = cands[i];
+      if (!list.length) return { ch: it.ch, ym: "" };
+      let best = list.find(c => c.ym === top) || list[0];
+      return { ch: it.ch, ym: best.ym, yun: best.yun, deng: best.deng, zu: best.zu };
+    });
+  },
+
+  /* 候选读音：本字 → 繁体候选 → 异体候选
+     注意：判定表同时收了简体形（少数简体字另有一条罕用读音，如「圣」→魂韻），
+     故简体字优先取其繁体形的读音，本字读音保留在后面（供改音菜单切换）。 */
   lookupCands(ch){
     if (!this.charMap) this.buildCharMap();
-    let list = this.charMap[ch];
-    if (!list){
-      for (const t of this.altChars(ch)){
-        if (this.charMap[t]){ list = this.charMap[t]; break; }
-      }
+    const own = this.charMap[ch];
+    let s2t = [];
+    if (typeof P1 !== "undefined"){
+      try{
+        if (!P1.charMap) P1.buildS2T();
+        s2t = P1.charMap.get(ch) || [];
+      }catch(e){ /* 数据未就绪时只按字面匹配 */ }
     }
-    return list || [];
+    if (own && !s2t.length) return own;
+    const out = [];
+    const push = list => (list || []).forEach(c => out.push(c));
+    s2t.forEach(t => push(this.charMap[t]));
+    if (!out.length) this.altChars(ch).forEach(t => push(this.charMap[t]));
+    push(own);
+    const seen = new Set();
+    return out.filter(c => {
+      const k = (c.ym || "") + "|" + (c.zu || "");
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   },
 
   altChars(ch){
@@ -179,17 +212,60 @@ const P3 = {
         const ch = (o["字"] || "").trim();
         const yun = (o["韻"] || "").trim();
         const deng = (o["等"] || "").trim();
+        const zu = (o["組"] || "").trim();
         if (!ch || !yun) return;
         const list = map[ch] = map[ch] || [];
         const ym = this.normYm(yun + deng);
-        if (!list.some(x => x.ym === ym)){
-          list.push({ ym, yun, deng,
+        if (!list.some(x => x.ym === ym && x.zu === zu)){
+          list.push({ ym, yun, deng, zu,
                       she: (o["攝"] || "").trim(),
                       pan: (o["判定值"] || "").trim() });
         }
       });
     }
     this.charMap = map;
+  },
+
+  /* 单位口径：韵母单元名
+     deng  ：韵+等（页2 同口径，多等韵才带等）
+     zhuang：韵+等，且声母组为莊/知/照者再细分（可分出「庚莊」这类沈约式韵部）
+     yun   ：只按韵目 */
+  unitKey(yun, deng, zu){
+    if (!yun) return "";
+    if (this.gran === "yun") return yun;
+    const base = this.normYm(yun + deng);
+    if (this.gran === "zhuang" && zu && "莊知照".indexOf(zu) >= 0)
+      return base + "·" + zu;
+    return base;
+  },
+
+  /* 单位索引（按当前粒度）：顺序照 小韻號 + 等序 */
+  buildUnitIndex(){
+    const order = [], info = {}, seen = new Set();
+    const d = DataHub.get("中古韵字判定表.csv");
+    if (d && d.objects){
+      d.objects.forEach(o => {
+        const yun = (o["韻"] || "").trim();
+        if (!yun) return;
+        const deng = (o["等"] || "").trim();
+        const zu = (o["組"] || "").trim();
+        const u = this.unitKey(yun, deng, zu);
+        if (!u || seen.has(u)) return;
+        seen.add(u);
+        const no = parseInt(o["小韻號"], 10);
+        info[u] = { yun, deng, zu, she: (o["攝"] || "").trim(),
+                    no: isFinite(no) ? no : 9999,
+                    dengOrder: "一二三四".indexOf(deng) };
+        order.push(u);
+      });
+    }
+    order.sort((a, b) => {
+      const A = info[a], B = info[b];
+      if (A.no !== B.no) return A.no - B.no;
+      return A.dengOrder - B.dengOrder;
+    });
+    this.unitOrder = order;
+    this.unitInfo = info;
   },
 
   /* ---------- 示例 / 多音字改读音 ---------- */
@@ -342,14 +418,30 @@ const P3 = {
     this.ymInfo = info;
   },
 
+  /* 切换单位粒度：文本来源可按新粒度重算各字读音的韵母；页1 来源只有
+     已归一的韵母，改粒度对已有数据不生效（需重新取数） */
+  applyGran(){
+    if (this.src === "text"){
+      this.segs.forEach(s => s.items.forEach(it => {
+        if (it.yun) it.ym = this.unitKey(it.yun, it.deng, it.zu);
+      }));
+    }
+    this.unitOrder = [];
+    this.buildUnitIndex();
+    this.afterData();
+    if (this.stats) this.compute();
+  },
+
   afterData(){
     if (!this.ymOrder.length) this.buildYmIndex();
+    if (!this.unitOrder.length) this.buildUnitIndex();
     const used = new Set();
     this.segs.forEach(s => s.items.forEach(it => { if (it.ym) used.add(it.ym); }));
     this.groups.forEach(g => g.items = g.items.filter(y => used.has(y)));
     const assigned = new Set();
     this.groups.forEach(g => g.items.forEach(y => assigned.add(y)));
-    this.pool = this.ymOrder.filter(y => used.has(y) && !assigned.has(y));
+    const order = this.unitOrder.length ? this.unitOrder : this.ymOrder;
+    this.pool = order.filter(y => used.has(y) && !assigned.has(y));
     this.stats = null;
     this.renderPool();
     this.renderSegs();
@@ -517,7 +609,17 @@ const P3 = {
       const key = a < b ? a + "|" + b : b + "|" + a;
       return mutual[key] || 0;
     };
-    const selfOf = (members) => members.reduce((s, y) => s + (self[y] || 0), 0);
+    /* 自押韵次：同韵母自押（self）+ 组内不同韵母互押（韵部内部通押也属自押） */
+    const selfOf = (members) => {
+      let s = 0;
+      for (const x of members) s += (self[x] || 0);
+      for (let i = 0; i < members.length; i++)
+        for (let j = i + 1; j < members.length; j++){
+          const a = members[i], b = members[j];
+          s += mutual[a < b ? a + "|" + b : b + "|" + a] || 0;
+        }
+      return s;
+    };
     const zOf = (members) => members.reduce((s, y) => s + (z[y] || 0), 0);
     const csqOf = (members) => members.reduce((s, y) => s + (csq[y] || 0), 0);
     const mutualU = (U, V) => {
@@ -535,22 +637,30 @@ const P3 = {
         const O = same ? 0 : mutualU(u, c);
         const selfCell = same ? selfOf(overlap) : 0;
         const sa = st.selfCnt, sc = selfOf(c.items);
-        const L = sa + sc + O;
+        const L = sa + sc + O;               // 朱晓农口径 L＝两韵自押韵次之和＋互押韵次
+        const four = 2 * L;                  // Excel 分子四项和 n_aa+n_ab+n_ba+n_bb
         const M = st.z, N = zOf(c.items);
-        let I = 0, num = O, den = 0;
-        if (same){
-          /* 对角：显示自押韵次；着色用自合指数 (2M−1)/M×100 */
+        /* 对角格：传统法按朱晓农「自合指数」上限 (2M−1)/M；msoeg 法照 Excel 公式，
+           对角时互押韵次 O 取 2×自押韵次（分子[a][a] = 2·Σ列表[x][y]） */
+        const Osam = same ? 2 * selfCell : O;
+        const Lsam = same ? sa + sc + Osam : L;
+        const fourSam = 2 * Lsam;
+        let I = 0, num = same ? Osam : O, den = 0;
+        if (same && this.method === "trad"){
           I = (M > 0 && selfCell > 0) ? (2 * M - 1) / M * 100 : 0;
-        } else if (M > 0 && N > 0 && L > 0 && O > 0){
+        } else if (M > 0 && N > 0 && Lsam > 0 && Osam > 0){
           if (this.method === "msoeg"){
-            /* Excel 原式：Z＝组内每字字次平方和；四项和 n_aa+n_ab+n_ba+n_bb（不乘 2） */
-            const Za = csqOf(u.items), Zb = csqOf(c.items);
-            const four = sa + sc + O;
-            const base = (Za + Zb) * (Za + Zb - 1);
-            den = (four > 0 && base > 0) ? (Za * Zb * four) / base : 0;
+            /* Excel 原式（已对 词韵\1姜白石\2.1押韵A-原始.xlsx 逐格复核 14400/14400）：
+               分子 = 互押韵次 O
+               分母 = Z_a·Z_b·four / ((Z_a+Z_b)² − S_a − S_b)
+                     Z = 字次（SUM 口径）  S = 平方和（字频!B，SUMSQ）
+               结论 = 分子 / 分母 */
+            const Sa = csqOf(u.items), Sb = csqOf(c.items);
+            const base = (M + N) * (M + N) - Sa - Sb;
+            den = (base > 0) ? (M * N * fourSam) / base : 0;
             I = (den > 0 && isFinite(den)) ? (num / den) * 100 : 0;
           } else {
-            I = (M + N) * (M + N - 1) * O / (2 * M * N * L) * 100;
+            I = (M + N) * (M + N - 1) * Osam / (2 * M * N * Lsam) * 100;
           }
         }
         st.cells.push({ same, value: same ? selfCell : O, I, num, den, O, L, M, N });
@@ -860,6 +970,13 @@ registerPage({
       '<label><input type="radio" name="p3-unit" value="yunci" checked> 相邻两韵脚相押</label>' +
       '<label><input type="radio" name="p3-unit" value="yunzu"> 段内任意两韵脚</label>' +
       "</div>" +
+      '<div class="opt-row" style="margin-top:8px">' +
+      "<span>韵部粒度：</span>" +
+      '<label><input type="radio" name="p3-gran" value="deng" checked> 韵+等</label>' +
+      '<label><input type="radio" name="p3-gran" value="zhuang"> 韵+等，莊/知/照细分（可分出「庚莊」）</label>' +
+      '<label><input type="radio" name="p3-gran" value="yun"> 只按韵目</label>' +
+      '<span class="mount-note" style="margin:0">改粒度会重算各字读音的韵母（页1 数据需重新取数）</span>' +
+      "</div>" +
       '<div class="btn-row">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
       '<button id="p3-exp">导出 Excel</button>' +
@@ -927,6 +1044,12 @@ registerPage({
       r.addEventListener("change", ev => {
         P3.unit = ev.target.value;
         if (P3.stats) P3.compute(); else P3.renderMatrix();
+      }));
+    calc.querySelectorAll('input[name="p3-gran"]').forEach(r =>
+      r.addEventListener("change", ev => {
+        P3.gran = ev.target.value;
+        P3.applyGran();
+        toast("韵部粒度已切为：" + r.parentNode.textContent.trim());
       }));
     calc.querySelector("#p3-calc").addEventListener("click", () => P3.compute());
     calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
