@@ -47,6 +47,73 @@ const P5 = {
   /* 六元组：六项全选联动 */
   SEXT: ["母", "呼", "等", "類", "韻系", "聲"],
 
+  /* 反查「大字段」：内容太多，只手动输入（不做下拉） */
+  BIG_FIELDS: ["音韻地位", "反切", "表達式"],
+
+  /* 各字段固定排列顺序 */
+  TONE_ORDER: ["平", "上", "去", "入"],
+  DENG_ORDER: ["一", "二", "三", "四"],
+  HU_ORDER: ["開", "開合", "合"],
+  QZ_ORDER: ["全清", "次清", "次濁", "全濁"],
+  WUYIN_ORDER: ["喉", "牙", "舌", "齒", "唇"],
+  ZU_ORDER: ["幫", "端", "知", "精", "莊", "章", "見", "影", "曉", "來", "日"],
+  LEI_ORDER: ["A類", "B類", "C類"],
+  SHE_ORDER: ["通", "江", "止", "遇", "蟹", "臻", "山", "效", "果", "假", "宕", "梗", "曾", "流", "深", "咸"],
+  YUN_ORDER: ["東", "冬", "鍾", "江", "支", "脂", "之", "微", "魚", "虞", "模", "齊", "佳", "皆", "灰", "咍",
+    "祭", "泰", "夬", "廢", "真", "臻", "文", "殷", "元", "魂", "痕", "寒", "刪", "山", "先", "仙",
+    "蕭", "宵", "肴", "豪", "歌", "麻", "陽", "唐", "庚", "耕", "清", "青", "蒸", "登",
+    "尤", "侯", "幽", "侵", "覃", "談", "鹽", "添", "咸", "銜", "嚴", "凡"],
+  ZIMU_ORDER: ["幫", "滂", "並", "明", "非", "敷", "奉", "微", "端", "透", "定", "泥",
+    "知", "徹", "澄", "孃", "精", "清", "從", "心", "邪", "莊", "初", "崇", "生", "俟",
+    "章", "昌", "常", "書", "船", "日", "見", "溪", "羣", "疑", "曉", "匣", "影", "云", "以", "來"],
+  YUNMU_ORDER: ("東董送屋 冬腫宋沃 鍾腫用燭 江講絳覺 支紙寘 脂旨至 之止志 微尾未 魚語御 虞麌遇 模姥暮 "
+    + "齊薺霽 祭 泰 佳蟹卦 皆駭怪 夬 灰賄隊 咍海代 廢 真軫震質 臻隱震櫛 文吻問物 殷隱焮迄 "
+    + "元阮願月 魂混慁沒 痕佷恨沒 寒旱翰末 刪潸諫鎋 山產襇黠 先銑霰屑 仙獮線薛 "
+    + "蕭篠嘯 宵小笑 肴巧效 豪晧号 歌哿箇 麻馬禡 陽養漾藥 唐蕩宕鐸 庚梗敬陌 耕耿諍麥 "
+    + "清靜勁昔 青迥徑錫 蒸拯證職 登等嶝德 尤有宥 侯厚候 幽黝幼 侵寑沁緝 覃感勘合 "
+    + "談敢闞盍 鹽琰豔葉 添忝㮇怗 咸豏陷洽 銜檻鑑狎 嚴范梵業 凡范梵乏").split(""),
+
+  orderOf(k){
+    const M = {
+      "韻系": this.YUN_ORDER, "呼": this.HU_ORDER, "等": this.DENG_ORDER,
+      "類": this.LEI_ORDER, "聲": this.TONE_ORDER, "組": this.ZU_ORDER,
+      "五音": this.WUYIN_ORDER, "清濁": this.QZ_ORDER, "韻目": this.YUNMU_ORDER,
+      "韻圖等": this.DENG_ORDER, "攝": this.SHE_ORDER, "字母": this.ZIMU_ORDER
+    };
+    if (k === "聲類"){
+      if (!this._slOrder){
+        const seq = ["幫", "滂", "並", "明", "端", "透", "定", "泥", "來", "見", "溪", "羣", "疑",
+          "影", "曉", "匣", "云", "精", "清", "從", "心", "邪", "知", "徹", "澄", "孃",
+          "莊", "初", "崇", "生", "俟", "章", "昌", "常", "書", "船", "日", "以"];
+        const out = [];
+        seq.forEach(m => { (P5_SHENGLEI[m] || "").split("").forEach(c => out.push(c)); });
+        this._slOrder = out;
+      }
+      return this._slOrder;
+    }
+    return M[k] || null;
+  },
+
+  sortByOrder(list, order){
+    if (!order) return list.sort((a, b) => String(a).localeCompare(String(b), "zh"));
+    return list.sort((a, b) => {
+      const ia = order.indexOf(a), ib = order.indexOf(b);
+      if (ia >= 0 || ib >= 0) return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+      return String(a).localeCompare(String(b), "zh");
+    });
+  },
+
+  /* 手动输入自动简→繁（借页1 简繁表取第一候选） */
+  toTrad(s){
+    let out = "";
+    if (typeof P1 !== "undefined" && (!P1.charMap || !P1.charMap.size) && P1.buildS2T) P1.buildS2T();
+    for (const ch of String(s || "")){
+      const cands = (typeof P1 !== "undefined" && P1.charMap) ? P1.charMap.get(ch) : null;
+      out += cands && cands.length ? cands[0] : ch;
+    }
+    return out;
+  },
+
   /* 反查下拉字段＝单字查询全部字段（同序；单字查询有的反查都有，没有的都没有） */
   FILTER_FIELDS: ["音韻地位", "母", "呼", "等", "類", "韻系", "聲", "聲類", "組", "五音",
                   "清濁", "韻目", "韻圖等", "攝", "反切", "表達式"],
@@ -215,15 +282,14 @@ const P5 = {
   /* ---------- B. 反查 ---------- */
   facets(){
     const map = this.judge();
+    const pick = this.FILTER_FIELDS.filter(k => this.BIG_FIELDS.indexOf(k) < 0);
     const fac = {};
-    this.FILTER_FIELDS.forEach(k => { fac[k] = new Set(); });
+    pick.forEach(k => { fac[k] = new Set(); });
     map.forEach(rows => rows.forEach(o => {
-      this.FILTER_FIELDS.forEach(k => { const v = this.colVal(o, k); if (v) fac[k].add(v); });
+      pick.forEach(k => { const v = this.colVal(o, k); if (v) fac[k].add(v); });
     }));
     const out = {};
-    this.FILTER_FIELDS.forEach(k => {
-      out[k] = [...fac[k]].sort((a, b) => a.localeCompare(b, "zh"));
-    });
+    pick.forEach(k => { out[k] = this.sortByOrder([...fac[k]], this.orderOf(k)); });
     return out;
   },
 
@@ -234,7 +300,7 @@ const P5 = {
     map.forEach((rows, ch) => {
       rows.forEach(o => {
         for (const k of this.FILTER_FIELDS){
-          if (f[k] && this.colVal(o, k) !== f[k]) return;
+          if (f[k] && String(this.colVal(o, k)).indexOf(f[k]) < 0) return;
         }
         out.push(Object.assign({ "查得字": ch }, o));
       });
@@ -497,9 +563,10 @@ const P5 = {
     }
     const rf = document.getElementById("p5-runf");
     if (rf) rf.addEventListener("click", () => {
-      this.FILTER_FIELDS.forEach(k => {
-        const s = document.getElementById("p5-flt-" + k);
-        if (s) this.state.flt[k] = s.value;
+      ctrl.querySelectorAll("[data-p5-flt]").forEach(inp => {
+        const v = this.toTrad((inp.value || "").trim());
+        this.state.flt[inp.dataset.p5Flt] = v;
+        if (inp.value !== v) inp.value = v;   // 回显繁体
       });
       this.runFilter();
       this.render(el);
@@ -546,16 +613,22 @@ const P5 = {
 
   filterHtml(){
     const fac = this.facets();
-    return '<div class="opt-row" style="flex-wrap:wrap">' +
-      this.FILTER_FIELDS.map(k => {
-        const cur = this.state.flt[k] || "";
-        return '<label>' + esc(k) + '：<select id="p5-flt-' + esc(k) + '">' +
-          '<option value="">（全部）</option>' +
-          fac[k].map(v => '<option value="' + esc(v) + '"' +
-            (cur === v ? " selected" : "") + ">" + esc(v) + "</option>").join("") +
-          "</select></label>";
-      }).join("") +
-      "</div>";
+    const normals = this.FILTER_FIELDS.filter(k => this.BIG_FIELDS.indexOf(k) < 0);
+    const rowMain = normals.map(k => {
+      const cur = this.state.flt[k] || "";
+      return '<label>' + esc(k) + '：<input list="p5-dl-' + esc(k) + '" data-p5-flt="' + esc(k) +
+        '" value="' + esc(cur) + '" placeholder="（全部）" style="width:104px">' +
+        '<datalist id="p5-dl-' + esc(k) + '">' +
+        (fac[k] || []).map(v => '<option value="' + esc(v) + '">').join("") +
+        "</datalist></label>";
+    }).join("");
+    const rowBig = this.BIG_FIELDS.map(k => {
+      const cur = this.state.flt[k] || "";
+      return '<label>' + esc(k) + '：<input type="text" data-p5-flt="' + esc(k) +
+        '" value="' + esc(cur) + '" placeholder="输入关键字（自动简转繁）" style="width:160px"></label>';
+    }).join("");
+    return '<div class="opt-row" style="flex-wrap:wrap">' + rowMain + "</div>" +
+      '<div class="opt-row" style="flex-wrap:wrap;margin-top:4px">' + rowBig + "</div>";
   }
 };
 
