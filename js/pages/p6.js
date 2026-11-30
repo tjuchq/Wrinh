@@ -11,7 +11,7 @@
  *   同韵（严格）：与韵脚选定读音的韵母相同（判定口径：韵目，多等韵带等）；
  *   邻韵（时代默认）：每个时代的默认邻韵表尚未设置 —— 占位接口；
  *   自选习惯：从韵母清单里勾选若干韵母，列出这些韵母的全部字。
- * 结果可导出 Excel。本页只读数据，不写入任何数据文件。
+ * 结果可导出 TXT。本页只读数据，不写入任何数据文件。
  * ================================================================ */
 
 const P6 = {
@@ -39,12 +39,18 @@ const P6 = {
     return map;
   },
 
+  /* 判定索引：为空则重建（防止挂载早于数据就绪） */
+  judge(){
+    if (!this.judgeMap || !this.judgeMap.size) this.buildJudge();
+    return this.judgeMap;
+  },
+
   ymOf(o){ return P5.ymOf(o); },
   markOf(o){ return P5.markOf(o); },
 
   allYms(){
     if (this._yms) return this._yms;
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     const s = new Set();
     map.forEach(rows => rows.forEach(o => { const y = this.ymOf(o); if (y) s.add(y); }));
     this._yms = [...s].sort((a, b) => a.localeCompare(b, "zh"));
@@ -52,7 +58,7 @@ const P6 = {
   },
 
   readingsOf(ch){
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     return (map.get(ch) || []).slice();
   },
 
@@ -67,7 +73,7 @@ const P6 = {
   },
 
   collectByYm(ym, skipCh){
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     const out = [];
     map.forEach((rows, ch) => {
       if (skipCh && ch === skipCh) return;
@@ -97,7 +103,7 @@ const P6 = {
     const same = baseYm ? this.collectByYm(baseYm, ch) : [];
     /* 自选习惯：勾选的韵母 → 字 */
     const custom = [];
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     Object.keys(this.state.sel).forEach(ym => {
       if (!this.state.sel[ym]) return;
       map.forEach((rows, c2) => rows.forEach(o => {
@@ -114,26 +120,26 @@ const P6 = {
     this.state.rows = { ch, readings, base, baseYm, same, custom: customU };
   },
 
-  exportXlsx(){
+  exportTxt(){
     const r = this.state.rows;
     if (!r){ toast("先计算再导出"); return; }
-    const mk = (title, list) => {
-      const rows = [[title]];
-      if (!list.length) rows.push(["（无）"]);
-      else {
-        rows.push(["字", "读音标识"]);
-        list.forEach(x => rows.push([x.ch, x.mark]));
-      }
-      return rows;
-    };
-    const sheets = [
-      { name: "同韵严格", rows: mk("韵脚 " + r.ch + "（" + (r.base ? this.markOf(r.base) : "未定") +
-        "，韵母 " + r.baseYm + "）—— 同韵（严格）", r.same) },
-      { name: "邻韵", rows: mk("邻韵（时代默认）：「" + this.state.era + "」的默认邻韵表尚未设置", []) },
-      { name: "自选习惯", rows: mk("自选习惯（勾选韵母）", r.custom) }
-    ];
-    downloadFile("押韵助手_" + stamp() + ".xlsx", makeXlsx(sheets),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    const L = [];
+    L.push("韵脚	" + r.ch + "	基准读音	" + (r.base ? this.markOf(r.base) : "") +
+      "	韵母	" + r.baseYm + "	时代	" + this.state.era);
+    L.push("");
+    L.push("【同韵（严格）】");
+    L.push("字	读音标识");
+    if (!r.same.length) L.push("（无）");
+    r.same.forEach(x => L.push(x.ch + "	" + (x.mark || "")));
+    L.push("");
+    L.push("【邻韵（时代默认）】");
+    L.push("（「" + this.state.era + "」的默认邻韵表尚未设置）");
+    L.push("");
+    L.push("【自选习惯】");
+    L.push("字	读音标识	韵母");
+    if (!r.custom.length) L.push("（无）");
+    r.custom.forEach(x => L.push(x.ch + "	" + (x.mark || "") + "	" + x.ym));
+    downloadFile("押韵助手_" + stamp() + ".txt", L.join("\r\n"), "text/plain;charset=utf-8");
   },
 
   chipList(list){
@@ -168,15 +174,24 @@ const P6 = {
       '<label>拟音时代：<select id="p6-era">' + eraOpts + "</select></label>" +
       readOpts +
       '<button id="p6-run" class="btn-primary">计算</button>' +
-      '<button id="p6-xlsx">导出 Excel</button>' +
+      '<button id="p6-txt">导出 TXT</button>' +
       "</div>";
 
-    const old = document.getElementById("p6-controls");
-    const ctrlEl = document.createElement("div");
-    ctrlEl.id = "p6-controls";
-    ctrlEl.className = "panel";
+    let ctrlEl = document.getElementById("p6-controls");
+    if (!ctrlEl){
+      ctrlEl = document.createElement("div");
+      ctrlEl.id = "p6-controls";
+      ctrlEl.className = "panel";
+      out.appendChild(ctrlEl);
+    }
     ctrlEl.innerHTML = ctrl;
-    if (old) old.replaceWith(ctrlEl); else out.parentNode.insertBefore(ctrlEl, out);
+
+    let res = document.getElementById("p6-result");
+    if (!res){
+      res = document.createElement("div");
+      res.id = "p6-result";
+      out.appendChild(res);
+    }
 
     let body;
     if (!r){
@@ -195,11 +210,7 @@ const P6 = {
           (sel[y] ? " checked" : "") + "> " + esc(y) + "</label>").join("") +
         "</div>" + this.chipList(r.custom);
     }
-    const res = document.createElement("div");
-    res.id = "p6-result";
     res.innerHTML = body;
-    const oldr = document.getElementById("p6-result");
-    if (oldr) oldr.replaceWith(res); else out.replaceWith(res);
 
     /* 事件 */
     const run = () => {
@@ -211,7 +222,7 @@ const P6 = {
       P6.render(el);
     };
     document.getElementById("p6-run").addEventListener("click", run);
-    document.getElementById("p6-xlsx").addEventListener("click", () => P6.exportXlsx());
+    document.getElementById("p6-txt").addEventListener("click", () => P6.exportTxt());
     const ch = document.getElementById("p6-ch");
     ch.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
     const era = document.getElementById("p6-era");
@@ -240,7 +251,7 @@ registerPage({
     "① <b>同韵（严格）</b>：韵母相同（韵目，多等韵带切韵等）；" +
     "② <b>邻韵（时代默认）</b>：每个时代的默认邻韵表尚未设置——接口占位；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，列出这些韵母的全部字。" +
-    "<br>拟音数据尚未录入，时代目前只作标记。结果可导出 Excel。本页只读数据，不写入任何数据文件。",
+    "<br>拟音数据尚未录入，时代目前只作标记。结果可导出 TXT。本页只读数据，不写入任何数据文件。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
 
   mount(el){

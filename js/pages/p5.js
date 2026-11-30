@@ -12,7 +12,7 @@
  *   C. 批量注音：粘贴 ≤3000 字文本，输出每字韵母与拟音（拟音列未录入，
  *      先留接口，输出空值占位）。
  *
- * 结果可导出 Excel（列 = 当前勾选的字段）。本页只读数据，不写入数据文件。
+ * 结果可导出 TXT（制表符分隔，列 = 当前勾选的字段）。本页只读数据，不写入数据文件。
  * ================================================================ */
 
 const P5 = {
@@ -73,6 +73,21 @@ const P5 = {
     return m;
   },
 
+  /* 内置简→繁：借页1 的简繁表（OpenCC ST），输入简体自动转正字再查 */
+  s2tCands(ch){
+    if (typeof P1 === "undefined") return [];
+    try{
+      if (!P1.charMap) P1.buildS2T();
+      return P1.charMap.get(ch) || [];
+    }catch(e){ return []; }
+  },
+
+  /* 判定索引：为空则重建（防止挂载早于数据就绪） */
+  judge(){
+    if (!this.judgeMap || !this.judgeMap.size) this.buildJudge();
+    return this.judgeMap;
+  },
+
   /* ---------- 口径 ---------- */
   markOf(o){
     const ym = o["韻"] || "", dj = o["等"] || "", tone = o["聲"] || "";
@@ -120,9 +135,17 @@ const P5 = {
   },
 
   lookup(ch){
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     const direct = map.get(ch) || [];
     if (direct.length) return { hits: direct, note: "" };
+    /* 内置简→繁：简体先转成繁体正字再查 */
+    const s2t = this.s2tCands(ch);
+    const viaS2T = [];
+    s2t.forEach(t => (map.get(t) || []).forEach(o => {
+      if (!viaS2T.some(x => x["音韻地位"] === o["音韻地位"])) viaS2T.push(o);
+    }));
+    if (viaS2T.length)
+      return { hits: viaS2T, note: "简体，已转繁体「" + s2t.join("、") + "」" };
     const simp = (this.simpMap || this.buildSimp()).get(ch) || [];
     const viaSimp = [];
     simp.forEach(t => (map.get(t) || []).forEach(o => {
@@ -163,7 +186,7 @@ const P5 = {
   /* ---------- B. 反查 ---------- */
   facets(){
     if (this.facetsMap) return this.facetsMap;
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     const fac = {};
     this.FILTER_FIELDS.forEach(k => { fac[k] = new Set(); });
     map.forEach(rows => rows.forEach(o => {
@@ -178,7 +201,7 @@ const P5 = {
   },
 
   runFilter(){
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     const f = this.state.flt;
     const out = [];
     map.forEach((rows, ch) => {
@@ -200,9 +223,16 @@ const P5 = {
     const chars = Array.from(text).filter(ch => /[\u3400-\u9fff\uf900-\ufaff]/.test(ch));
     if (!chars.length){ this.state.batchRows = null; toast("请先粘贴文本"); return; }
     if (chars.length > 3000){ toast("批量注音最多 3000 字（当前 " + chars.length + "）"); return; }
-    const map = this.judgeMap || this.buildJudge();
+    const map = this.judge();
     this.state.batchRows = chars.map(ch => {
-      const o = (map.get(ch) || [])[0];
+      let rows = map.get(ch) || [];
+      if (!rows.length){
+        for (const t of this.s2tCands(ch)){
+          const rr = map.get(t);
+          if (rr && rr.length){ rows = rr; break; }
+        }
+      }
+      const o = rows[0];
       return { ch,
         ym: o ? this.ymOf(o) : "",
         mark: o ? this.markOf(o) : "",
@@ -211,39 +241,34 @@ const P5 = {
     });
   },
 
-  /* ---------- 导出 ---------- */
-  toXlsx(){
-    const sheets = [];
+  /* ---------- 导出（TXT，制表符分隔） ---------- */
+  exportTxt(){
+    const L = [];
+    const push = arr => L.push(arr.join("	"));
     if (this.state.tab === "one" && this.state.result){
       if (this.state.sub === "yin"){
-        const rows = [["字", "韵母", "中古拟音", "上古拟音"]];
-        this.state.result.chars.forEach(r => r.hits.forEach(o => rows.push(
-          [r.ch, this.ymOf(o), o["中古拟音"] || "", o["上古拟音"] || ""])));
-        sheets.push({ name: "单字拟音", rows });
+        push(["字", "韵母", "中古拟音", "上古拟音"]);
+        this.state.result.chars.forEach(r => r.hits.forEach(o =>
+          push([r.ch, this.ymOf(o), o["中古拟音"] || "", o["上古拟音"] || ""])));
       } else {
         const cols = this.selectedCols();
-        const rows = [["字"].concat(cols.map(c => this.colLabel(c)))];
+        push(["字"].concat(cols));
         this.state.result.chars.forEach(r => r.hits.forEach(o =>
-          rows.push([r.ch].concat(cols.map(c => this.colVal(o, c))))));
-        sheets.push({ name: "单字查询", rows });
+          push([r.ch].concat(cols.map(c => this.colVal(o, c))))));
       }
     }
     if (this.state.tab === "filter" && this.state.hits){
       const cols = this.selectedCols();
-      const rows = [["查得字"].concat(cols.map(c => this.colLabel(c)))];
-      this.state.hits.forEach(o => rows.push(
-        [o["查得字"]].concat(cols.map(c => this.colVal(o, c)))));
-      sheets.push({ name: "反查结果", rows });
+      push(["查得字"].concat(cols));
+      this.state.hits.forEach(o =>
+        push([o["查得字"]].concat(cols.map(c => this.colVal(o, c)))));
     }
     if (this.state.tab === "batch" && this.state.batchRows){
-      const rows = [["字", "韵母", "读音标识", "中古拟音", "上古拟音"]];
-      this.state.batchRows.forEach(r => rows.push(
-        [r.ch, r.ym, r.mark, r.yin, ""]));
-      sheets.push({ name: "批量注音", rows });
+      push(["字", "韵母", "读音标识", "中古拟音", "上古拟音"]);
+      this.state.batchRows.forEach(r => push([r.ch, r.ym, r.mark, r.yin, ""]));
     }
-    if (!sheets.length){ toast("没有可导出的结果"); return; }
-    downloadFile("辅助查询_" + stamp() + ".xlsx", makeXlsx(sheets),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    if (!L.length){ toast("没有可导出的结果"); return; }
+    downloadFile("辅助查询_" + stamp() + ".txt", L.join("\r\n"), "text/plain;charset=utf-8");
   },
 
   /* ---------- 渲染 ---------- */
@@ -332,29 +357,35 @@ const P5 = {
         (this.state.sub === "deng" ? this.fieldsHtml() : "") +
         '<div class="btn-row">' +
         '<button id="p5-run" class="btn-primary">查询</button>' +
-        '<button id="p5-xlsx">导出 Excel</button>' +
+        '<button id="p5-txt">导出 TXT</button>' +
         "</div>";
     } else if (this.state.tab === "filter"){
       ctrlHtml += this.filterHtml() + this.fieldsHtml() +
         '<div class="btn-row"><button id="p5-runf" class="btn-primary">筛选</button>' +
-        '<button id="p5-xlsx">导出 Excel</button></div>';
+        '<button id="p5-txt">导出 TXT</button></div>';
     } else {
       ctrlHtml +=
         '<div class="fmt-box"><textarea id="p5-batch" class="input-box" style="min-height:120px" ' +
         'placeholder="粘贴文本（最多 3000 字）">' + esc(this.state.batch) + "</textarea></div>" +
         '<div class="btn-row"><button id="p5-runb" class="btn-primary">批量注音</button>' +
-        '<button id="p5-xlsx">导出 Excel</button></div>';
+        '<button id="p5-txt">导出 TXT</button></div>';
     }
 
-    const old = document.getElementById("p5-controls");
-    const ctrl = document.createElement("div");
-    ctrl.id = "p5-controls";
-    ctrl.className = "panel";
+    let ctrl = document.getElementById("p5-controls");
+    if (!ctrl){
+      ctrl = document.createElement("div");
+      ctrl.id = "p5-controls";
+      ctrl.className = "panel";
+      out.appendChild(ctrl);
+    }
     ctrl.innerHTML = ctrlHtml;
-    if (old) old.replaceWith(ctrl); else out.parentNode.insertBefore(ctrl, out);
 
-    const res = document.createElement("div");
-    res.id = "p5-result";
+    let res = document.getElementById("p5-result");
+    if (!res){
+      res = document.createElement("div");
+      res.id = "p5-result";
+      out.appendChild(res);
+    }
     const stats = [];
     if (this.state.tab === "one" && this.state.result)
       stats.push("查询 " + this.state.result.chars.length + " 字，命中 " + this.state.result.total + " 条读音");
@@ -365,8 +396,6 @@ const P5 = {
     res.innerHTML = (stats.length ? '<div class="stats-line">' + esc(stats.join("　·　")) + "</div>" : "") +
       (this.state.tab === "one" ? this.renderOne()
         : this.state.tab === "filter" ? this.renderFilter() : this.renderBatch());
-    const oldr = document.getElementById("p5-result");
-    if (oldr) oldr.replaceWith(res); else out.replaceWith(res);
 
     /* ---------- 事件 ---------- */
     ctrl.querySelectorAll('input[name="p5-tab"]').forEach(r =>
@@ -399,8 +428,8 @@ const P5 = {
       this.runBatch();
       this.render(el);
     });
-    const xb = document.getElementById("p5-xlsx");
-    if (xb) xb.addEventListener("click", () => this.toXlsx());
+    const xb = document.getElementById("p5-txt");
+    if (xb) xb.addEventListener("click", () => this.exportTxt());
   },
 
   fieldsHtml(){
@@ -434,10 +463,10 @@ registerPage({
   title: "辅助查询",
   tag: { text: "已开发 v0.13", cls: "tag-ok" },
   desc: "三种模式：<br>" +
-    "1. <b>单字查询</b>：最多 10 个字（空格可有可无），列地位（逐条列出判定表全部读音，展示字段可勾选）或列拟音（拟音未录入，先留接口）；多音字一次列全；未收录时给简体正字与异体借音候选。<br>" +
+    "1. <b>单字查询</b>：最多 10 个字（空格可有可无；内置简→繁，简体自动转正字再查），列地位（逐条列出判定表全部读音，展示字段可勾选）或列拟音（拟音未录入，先留接口）；多音字一次列全；未收录时给简体正字与异体借音候选。<br>" +
     "2. <b>反查</b>：按 韻/等/聲/攝/韻別/組/母/呼/五音/清濁/字母/韻圖等 组合筛选（全部下拉选框），列出库中所有符合条件的字与读音。<br>" +
     "3. <b>批量注音</b>：粘贴 ≤3000 字文本，输出韵母与拟音（拟音接口预留）。<br>" +
-    "结果可导出 Excel。本页只读数据，不写入任何数据文件。",
+    "结果可导出 TXT。本页只读数据，不写入任何数据文件。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv", "异体字表.csv"],
 
   mount(el){
