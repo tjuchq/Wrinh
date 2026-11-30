@@ -26,6 +26,7 @@ const App = {
     const id = (location.hash || "#/p1").replace(/^#\//, "");
     const page = Pages[id] || Pages.p1;
     this.current = page;
+    try{ localStorage.setItem("yz:lastPage", page.id); }catch(e){ /* 隐私模式等忽略 */ }
     document.querySelectorAll("#nav a").forEach(a =>
       a.classList.toggle("active", a.dataset.page === page.id));
 
@@ -108,16 +109,13 @@ async function boot(){
     status.innerHTML = lines.join("<br>");
   };
 
+  const bootBtns = () => Array.from(document.querySelectorAll(".boot-row, #boot-update"));
   const updateData = async () => {
-    const bu0 = document.getElementById("boot-update");
-    const be0 = document.getElementById("boot-enter");
-    if (bu0) bu0.disabled = true;
-    if (be0) be0.disabled = true;      // 数据就绪前不可进入，避免空索引
+    bootBtns().forEach(b => { b.disabled = true; });   // 数据就绪前不可进入，避免空索引
     status.textContent = "正在更新数据…";
     await Promise.all(BOOT_TABLES.map(n => DataHub.load(n)));
     renderStatus();
-    if (bu0) bu0.disabled = false;
-    if (be0) be0.disabled = false;
+    bootBtns().forEach(b => { b.disabled = false; });
     toast("数据已更新");
   };
 
@@ -145,23 +143,22 @@ async function boot(){
     App.route();
   };
 
-  /* 深链接（#/p1、#/p5、#/p6）预选用途；否则默认页1 */
-  const dm = (location.hash || "").match(/^#\/(p[156])$/);
-  if (dm){
-    const r = document.querySelector('input[name="boot-purpose"][value="' + dm[1] + '"]');
-    if (r) r.checked = true;
-  }
+  /* 上次位置：没有记忆时进第 1 页 */
+  let lastId = "";
+  try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
+  if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
 
-  const bu = document.getElementById("boot-update");
-  const be = document.getElementById("boot-enter");
-  if (bu) bu.onclick = updateData;
-  if (be) be.onclick = () => {
-    const pick = document.querySelector('input[name="boot-purpose"]:checked');
-    const target = pick ? pick.value : "p1";
-    /* 深链接在页2/3/4时保留原页面；其余按用途直达 */
-    if (!/^#\/(p[234])$/.test(location.hash || "")) location.hash = "#/" + target;
+  const go = (id) => {
+    if ((location.hash || "") !== "#/" + id) location.hash = "#/" + id;
     enter();
   };
+
+  const bu = document.getElementById("boot-update");
+  if (bu) bu.onclick = updateData;
+  const bl = document.getElementById("boot-last");
+  if (bl) bl.onclick = () => go(lastId);
+  document.querySelectorAll("[data-boot-page]").forEach(b =>
+    b.onclick = () => go(b.dataset.bootPage));
   await updateData();   // 自动先拉一遍；用户可在启动页再点「更新数据」
 }
 
