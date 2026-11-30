@@ -139,10 +139,22 @@ async function boot(){
     App.route();
   };
 
+  /* 深链接（#/p1、#/p5、#/p6）预选用途；否则默认页1 */
+  const dm = (location.hash || "").match(/^#\/(p[156])$/);
+  if (dm){
+    const r = document.querySelector('input[name="boot-purpose"][value="' + dm[1] + '"]');
+    if (r) r.checked = true;
+  }
+
   const bu = document.getElementById("boot-update");
   const be = document.getElementById("boot-enter");
   if (bu) bu.onclick = updateData;
-  if (be) be.onclick = enter;
+  if (be) be.onclick = () => {
+    const pick = document.querySelector('input[name="boot-purpose"]:checked');
+    const target = pick ? pick.value : "p1";
+    location.hash = "#/" + target;   // 按用途直达对应页
+    enter();
+  };
   await updateData();   // 自动先拉一遍；用户可在启动页再点「更新数据」
 }
 
