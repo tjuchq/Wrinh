@@ -180,8 +180,8 @@ input[type="number"]{font-size:16px}
 /* 页3 · 韵段明细（多音字改读音） */
 .p3-seg-line{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;padding:5px 0;border-bottom:1px dashed var(--line)}
 .p3-segno{color:var(--muted);font-size:14px;min-width:34px;text-align:right;padding-top:5px}
-.p3-ch{cursor:default}
-.p3-ch.p3-poly{cursor:pointer;border-color:#c8a02e}
-.p3-ch.p3-poly:hover{border-color:var(--accent);color:var(--accent)}
+.p3-ch{cursor:pointer}
+.p3-ch.p3-poly{border-color:#c8a02e}
+.p3-ch:hover{border-color:var(--accent);color:var(--accent)}
 .p3-mk{font-style:normal;font-size:13px;color:var(--muted);margin-left:3px}
 .p3-poly .p3-mk{color:#a5771a}

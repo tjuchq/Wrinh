@@ -180,8 +180,15 @@ const P3 = {
 
   showReadMenu(ch, ev){
     if (typeof P1 === "undefined"){ toast("页1脚本未加载"); return; }
-    const cands = (P1.judgeChar(ch).candidates || []).filter(c => c.s);
-    if (!cands.length){ toast("判定表未收录该字，无法改读音"); return; }
+    const j = P1.judgeChar(ch);
+    const cands = (j.candidates || []).filter(c => c.s);
+    if (!cands.length){ toast("判定表未收录「" + ch + "」，无法改读音"); return; }
+    if (cands.length === 1 && j.status !== "poly"){
+      toast("「" + ch + "」只有一种读音：" + P1.polyOptionLabel(cands[0]));
+      return;
+    }
+    const item = this.segs.flatMap(s => s.items).find(x => x.ch === ch);
+    const curMark = item ? (item.mark || item.ym || "") : "";
     const host = document.getElementById("p3-seglist");
     const old = document.getElementById("p3-ctxmenu");
     if (old) old.remove();
@@ -196,9 +203,11 @@ const P3 = {
     menu.style.left = Math.max(0, Math.min(ev.clientX - rect.left + 8, rect.width - 290)) + "px";
     menu.style.top = (ev.clientY - rect.top + 8) + "px";
     menu.innerHTML =
-      '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」改读音</div>" +
+      '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」改读音" +
+      (curMark ? ' <span class="mount-note">当前：' + esc(curMark) + "</span>" : "") + "</div>" +
       '修改为：<select id="p3-ctx-read" style="min-width:220px">' +
-      cands.map(c => '<option value="' + esc(c.s) + '">' +
+      cands.map(c => '<option value="' + esc(c.s) + '"' +
+        (this.sToMark(c.s) === curMark ? " selected" : "") + ">" +
         esc(P1.polyOptionLabel(c)) + "</option>").join("") + "</select>" +
       '<div class="btn-row" style="margin-top:8px"><button id="p3-ctx-ok">确定修改</button>' +
       '<button id="p3-ctx-cancel">取消</button></div>' +
@@ -810,7 +819,7 @@ registerPage({
 
     segp.querySelector("#p3-seglist").addEventListener("click", ev => {
       const c = ev.target.closest(".chip");
-      if (!c || !c.classList.contains("p3-poly")) return;
+      if (!c) return;
       P3.showReadMenu(c.dataset.ch, ev);
     });
 
