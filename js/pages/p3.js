@@ -41,6 +41,7 @@ const p3idx = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? 99 : i; };
 
 const P3 = {
   method: "trad",        // trad | msoeg
+  zhuangToEr: false,     // 庄族一律归二等（分组口径选项）
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
   gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
@@ -223,10 +224,34 @@ const P3 = {
     this.charMap = map;
   },
 
-  /* 单位口径：韵母单元名＝韵+等（与页2 同口径，多等韵才带等） */
-  unitKey(yun, deng){
+  /* 单位口径：韵母单元名＝韵+等（与页2 同口径，多等韵才带等）
+     庄族归二等开启时，組=莊的字一律按「韻+二」计（如 陽三莊 → 陽二） */
+  unitKey(yun, deng, zu){
     if (!yun) return "";
+    if (this.zhuangToEr && zu === "莊") return yun + "二";
     return this.normYm(yun + deng);
+  },
+
+  /* 重新计算各字韵母单元（切换「庄族归二等」时用），然后重建索引与分组 */
+  reunit(){
+    this.segs.forEach(s => s.items.forEach(it => {
+      if (it.yun){
+        it.ym = this.unitKey(it.yun, it.deng, it.zu);
+        return;
+      }
+      /* 页1 来源没有存 yun/deng/zu：按当前单元回查候选，补齐后再重算 */
+      const l = this.lookupCands(it.ch) || [];
+      const cur = it.ym || "";
+      const hit = l.find(c => this.normYm(c.yun + c.deng) === cur) || l[0];
+      if (hit){
+        it.yun = hit.yun; it.deng = hit.deng; it.zu = hit.zu;
+        it.ym = this.unitKey(it.yun, it.deng, it.zu);
+      }
+    }));
+    this.unitOrder = [];
+    this.buildUnitIndex();
+    this.afterData();
+    if (this.stats) this.compute();
   },
 
   /* 单位索引（固定顺序：摄→韵目→等） */
@@ -243,9 +268,10 @@ const P3 = {
         if (!u || seen.has(u)) return;
         seen.add(u);
         const no = parseInt(o["小韻號"], 10);
-        info[u] = { yun, deng, zu, she: (o["攝"] || "").trim(),
+        const effDeng = (this.zhuangToEr && zu === "莊") ? "二" : deng;
+        info[u] = { yun, deng: effDeng, zu, she: (o["攝"] || "").trim(),
                     no: isFinite(no) ? no : 9999,
-                    dengOrder: "一二三四".indexOf(deng) };
+                    dengOrder: "一二三四".indexOf(effDeng) };
         order.push(u);
       });
     }
@@ -335,18 +361,21 @@ const P3 = {
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」改读音" +
       (curMark ? ' <span class="mount-note">当前：' + esc(curMark) + "</span>" : "") +
       ' <button id="p3-ctx-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
-      cands.map((c, idx) => '<button class="p3-gpick" data-idx="' + idx + '"' +
-        (this.sToMark(c.s) === curMark ? ' style="border-color:#c8a02e"' : "") + ">" +
-        esc(P1.polyOptionLabel(c)) + "</button>").join("") +
-      '<div class="mount-note" style="margin-top:6px">点读音即生效；生效范围＝全部韵段；' +
+      '修改为：<select id="p3-ctx-read" style="min-width:220px">' +
+      cands.map(c => '<option value="' + esc(c.s) + '"' +
+        (this.sToMark(c.s) === curMark ? " selected" : "") + ">" +
+        esc(P1.polyOptionLabel(c)) + "</option>").join("") + "</select>" +
+      '<div class="btn-row" style="margin-top:8px"><button id="p3-ctx-ok">确定修改</button>' +
+      '<button id="p3-ctx-cancel">取消</button></div>' +
+      '<div class="mount-note" style="margin-top:4px">生效范围＝全部韵段；' +
       (this.src === "p1" ? "回写页1 多音字选择，页1/页2/页3 同步" : "仅改本页粘贴数据") + "</div>";
     menu.querySelector("#p3-ctx-close").onclick = () => menu.remove();
-    menu.querySelectorAll(".p3-gpick").forEach(b =>
-      b.onclick = () => {
-        const c = cands[parseInt(b.dataset.idx, 10)];
-        menu.remove();
-        this.applyReadingChange(ch, c.s);
-      });
+    menu.querySelector("#p3-ctx-cancel").onclick = () => menu.remove();
+    menu.querySelector("#p3-ctx-ok").onclick = () => {
+      const s = menu.querySelector("#p3-ctx-read").value;
+      menu.remove();
+      this.applyReadingChange(ch, s);
+    };
   },
 
   applyReadingChange(ch, s){
@@ -1098,7 +1127,12 @@ registerPage({
       '<label><input type="radio" name="p3-unit" value="yunci" checked> 仅相邻两韵脚相押</label>' +
       '<label><input type="radio" name="p3-unit" value="yunzu"> 段内任意两韵脚相押</label>' +
       "</div>" +
-      '<div class="ds-head" style="margin-top:16px">韵部分组 <span class="tag tag-plan">拖动韵母到分组框；拖动组框可调顺序；每组＝矩阵的一列</span></div>' +
+      '<div class="opt-row" style="margin-top:8px">' +
+      "<span>韵部分组口径：</span>" +
+      '<label><input type="radio" name="p3-gmode" value="cq" checked> 按切韵韵母组分组</label>' +
+      "</div>" +
+      '<div id="p3-groupbox">' +
+      '<div class="ds-head" style="margin-top:12px">韵部分组 <span class="tag tag-plan">拖动韵母到分组框；拖动组框可调顺序；每组＝矩阵的一列</span></div>' +
       '<div class="btn-row">' +
       '<button id="p3-g-add">添加组</button>' +
       '<button id="p3-g-del">删除末组</button>' +
@@ -1110,6 +1144,10 @@ registerPage({
       '<div class="yg-wrap" id="p3-groups"></div>' +
       '<div class="ds-head" style="margin-top:14px">韵母池（拖入上方分组框）</div>' +
       '<div class="yg-wrap" id="p3-pool"></div>' +
+      '<div class="opt-row" style="margin-top:10px">' +
+      '<label><input type="checkbox" id="p3-zhuang"> 庄族一律归二等（勾选后可能出现「陽二」这类韵）</label>' +
+      "</div>" +
+      "</div>" +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
       '<button id="p3-exp">导出 Excel</button>' +
@@ -1163,6 +1201,16 @@ registerPage({
         if (P3.stats) P3.compute(); else P3.renderMatrix();
       }));
     calc.querySelector("#p3-calc").addEventListener("click", () => P3.compute());
+    calc.querySelectorAll('input[name="p3-gmode"]').forEach(r =>
+      r.addEventListener("change", ev => {
+        const box = document.getElementById("p3-groupbox");
+        if (box) box.style.display = ev.target.value === "cq" ? "" : "none";
+      }));
+    calc.querySelector("#p3-zhuang").addEventListener("change", ev => {
+      P3.zhuangToEr = ev.target.checked;
+      P3.reunit();
+      toast("庄族一律归二等：" + (P3.zhuangToEr ? "已开" : "已关") + "（韵母已重算，请检查分组）");
+    });
     calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
     calc.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
     calc.querySelector("#p3-expimg").addEventListener("click", () => P3.exportPNG());
