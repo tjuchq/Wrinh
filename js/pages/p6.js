@@ -39,6 +39,15 @@ const P6 = {
     return map;
   },
 
+  /* 内置简→繁：借页1 的简繁表，输入简体自动转正字 */
+  s2tCands(ch){
+    if (typeof P1 === "undefined") return [];
+    try{
+      if (!P1.charMap) P1.buildS2T();
+      return P1.charMap.get(ch) || [];
+    }catch(e){ return []; }
+  },
+
   /* 判定索引：为空则重建（防止挂载早于数据就绪） */
   judge(){
     if (!this.judgeMap || !this.judgeMap.size) this.buildJudge();
@@ -59,7 +68,14 @@ const P6 = {
 
   readingsOf(ch){
     const map = this.judge();
-    return (map.get(ch) || []).slice();
+    let rows = (map.get(ch) || []).slice();
+    if (!rows.length){
+      for (const t of this.s2tCands(ch)){
+        const rr = map.get(t);
+        if (rr && rr.length){ rows = rr.slice(); break; }
+      }
+    }
+    return rows;
   },
 
   /* 兼容旧接口：粘贴韵文取行尾韵脚（本页只用第一个字，但保留给自测/复用） */
@@ -247,7 +263,7 @@ registerPage({
   nav: "⑥ 押韵助手",
   title: "押韵助手",
   tag: { text: "雏形 v0.13", cls: "tag-plan" },
-  desc: "给出<b>一个韵脚字</b>（只允许一个字），选择拟音时代，列出与它可押韵的字，分三档：" +
+  desc: "给出<b>一个韵脚字</b>（只允许一个字；内置简→繁，简体自动转正字），选择拟音时代，列出与它可押韵的字，分三档：" +
     "① <b>同韵（严格）</b>：韵母相同（韵目，多等韵带切韵等）；" +
     "② <b>邻韵（时代默认）</b>：每个时代的默认邻韵表尚未设置——接口占位；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，列出这些韵母的全部字。" +
