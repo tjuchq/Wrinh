@@ -41,7 +41,7 @@ const p3idx = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? 99 : i; };
 
 const P3 = {
   method: "trad",        // trad | msoeg
-  zhuangToEr: false,     // 庄族一律归二等（分组口径选项）
+  zhuangToEr: false,     // 庄组一律归二等（分组口径选项）
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
   gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
@@ -225,14 +225,14 @@ const P3 = {
   },
 
   /* 单位口径：韵母单元名＝韵+等（与页2 同口径，多等韵才带等）
-     庄族归二等开启时，組=莊的字一律按「韻+二」计（如 陽三莊 → 陽二） */
+     庄组归二等开启时，組=莊的字一律按「韻+二」计（如 陽三莊 → 陽二） */
   unitKey(yun, deng, zu){
     if (!yun) return "";
     if (this.zhuangToEr && zu === "莊") return yun + "二";
     return this.normYm(yun + deng);
   },
 
-  /* 重新计算各字韵母单元（切换「庄族归二等」时用），然后重建索引与分组 */
+  /* 重新计算各字韵母单元（切换「庄组归二等」时用），然后重建索引与分组 */
   reunit(){
     this.segs.forEach(s => s.items.forEach(it => {
       if (it.yun){
@@ -616,6 +616,7 @@ const P3 = {
   presetYunGroups(){
     if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
+    if (!used.size){ toast("还没有可分组的韵母：请先取数"); return; }
     this.groups = this.unitOrder.filter(y => used.has(y)).map(y => ({ name: y, items: [y] }));
     this.sortGroups();
     this.syncPool();
@@ -627,6 +628,7 @@ const P3 = {
   presetSheDengGroups(mergeClose){
     if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
+    if (!used.size){ toast("还没有可分组的韵母：请先取数"); return; }
     const mergeMap = mergeClose
       ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
     const byKey = {};
@@ -1145,7 +1147,7 @@ registerPage({
       '<div class="ds-head" style="margin-top:14px">韵母池（拖入上方分组框）</div>' +
       '<div class="yg-wrap" id="p3-pool"></div>' +
       '<div class="opt-row" style="margin-top:10px">' +
-      '<label><input type="checkbox" id="p3-zhuang"> 庄族一律归二等（勾选后可能出现「陽二」这类韵）</label>' +
+      '<label><input type="checkbox" id="p3-zhuang"> 庄组一律归二等（勾选后可能出现「陽二」这类韵）</label>' +
       "</div>" +
       "</div>" +
       '<div class="btn-row" style="margin-top:12px">' +
@@ -1209,7 +1211,7 @@ registerPage({
     calc.querySelector("#p3-zhuang").addEventListener("change", ev => {
       P3.zhuangToEr = ev.target.checked;
       P3.reunit();
-      toast("庄族一律归二等：" + (P3.zhuangToEr ? "已开" : "已关") + "（韵母已重算，请检查分组）");
+      toast("庄组一律归二等：" + (P3.zhuangToEr ? "已开" : "已关") + "（韵母已重算，请检查分组）");
     });
     calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
     calc.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
