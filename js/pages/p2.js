@@ -1348,14 +1348,15 @@ const P2Graph = {
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) + "」改组" +
       ' <button id="p2-grp-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
-      '只改这个字（同字形节点一并）；若该字形含不同读音，请先右键改读音再改组：' +
+      '只改这个字（同字形节点一并）：' +
       '<select id="p2-grp-sel" style="min-width:200px">' +
       '<option value="">（恢复自动分组）</option>' +
       opts.map(o => '<option value="' + esc(o.v) + '"' + (cur === o.v ? " selected" : "") +
         ">" + esc(o.label) + "</option>").join("") +
       "</select>" +
       '<div class="btn-row" style="margin-top:8px"><button id="p2-grp-ok" class="btn-primary">确认修改</button>' +
-      '<button id="p2-grp-rst">恢复默认</button><button id="p2-grp-cancel">取消</button></div>';
+      '<button id="p2-grp-rst">恢复默认</button><button id="p2-grp-cancel">取消</button></div>' +
+      '<div class="mount-note" style="margin-top:4px">若该字形含不同读音，请先右键改读音，再改组。</div>';
     document.body.appendChild(menu);
     menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
       window.innerWidth - (menu.offsetWidth + 24))) + "px";

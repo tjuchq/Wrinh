@@ -396,21 +396,21 @@ const P5 = {
         (this.state.sub === "deng" ? this.fieldsHtml() : "") +
         '<div class="btn-row">' +
         '<button id="p5-run" class="btn-primary">查询</button>' +
-        '<button id="p5-xlsx">导出 Excel</button>' +
         '<button id="p5-txt">导出 TXT</button>' +
+        '<button id="p5-xlsx">导出 Excel</button>' +
         "</div>";
     } else if (this.state.tab === "filter"){
       ctrlHtml += this.filterHtml() + this.fieldsHtml() +
         '<div class="btn-row"><button id="p5-runf" class="btn-primary">筛选</button>' +
-        '<button id="p5-xlsx">导出 Excel</button>' +
-        '<button id="p5-txt">导出 TXT</button></div>';
+        '<button id="p5-txt">导出 TXT</button>' +
+        '<button id="p5-xlsx">导出 Excel</button></div>';
     } else {
       ctrlHtml +=
         '<div class="fmt-box"><textarea id="p5-batch" class="input-box" style="min-height:120px" ' +
         'placeholder="粘贴文本（最多 3000 字）">' + esc(this.state.batch) + "</textarea></div>" +
         '<div class="btn-row"><button id="p5-runb" class="btn-primary">批量注音</button>' +
-        '<button id="p5-xlsx">导出 Excel</button>' +
-        '<button id="p5-txt">导出 TXT</button></div>';
+        '<button id="p5-txt">导出 TXT</button>' +
+        '<button id="p5-xlsx">导出 Excel</button></div>';
     }
 
     let ctrl = document.getElementById("p5-controls");
