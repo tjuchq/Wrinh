@@ -251,9 +251,10 @@ const P3 = {
     }
     order.sort((a, b) => {
       const A = info[a], B = info[b];
+      const da = "一二三四".indexOf(A.deng), db = "一二三四".indexOf(B.deng);
       return (p3idx(P3_SHE_ORDER, A.she) - p3idx(P3_SHE_ORDER, B.she)) ||
-             (p3idx(P3_YUN_ORDER, A.yun) - p3idx(P3_YUN_ORDER, B.yun)) ||
-             ("一二三四".indexOf(A.deng) - "一二三四".indexOf(B.deng));
+             ((da < 0 ? 9 : da) - (db < 0 ? 9 : db)) ||
+             (p3idx(P3_YUN_ORDER, A.yun) - p3idx(P3_YUN_ORDER, B.yun));
     });
     this.unitOrder = order;
     this.unitInfo = info;
@@ -286,7 +287,7 @@ const P3 = {
       return;
     }
     host.innerHTML =
-      '<div class="mount-note" style="margin:0 0 6px">点任意字：金色边框＝多音字，可改读音（页1/页2/页3 同步）；其余字点开显示读音。</div>' +
+      '<div class="mount-note" style="margin:0 0 6px">单击字＝改读音（金色边框为多音字）· 双击字＝看所在韵段 · 右键字＝把该字韵母移到组（需已建组）。</div>' +
       this.segs.map((s, si) =>
       '<div class="p3-seg-line"><span class="p3-segno">' + (si + 1) + "</span>" +
       s.items.map(it => {
@@ -383,6 +384,103 @@ const P3 = {
     }
   },
 
+  /* ---------- 悬浮面板：韵段清单 / 选字改组 ---------- */
+  popup(title, bodyHtml, ev){
+    const old = document.getElementById("p3-popmenu");
+    if (old) old.remove();
+    const menu = document.createElement("div");
+    menu.id = "p3-popmenu";
+    menu.style.cssText = "position:fixed;z-index:60;background:#fffdf6;border:1px solid #d8d2c4;" +
+      "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
+      "line-height:1.7;max-width:min(560px,90vw);max-height:60vh;overflow:auto";
+    menu.innerHTML = '<div style="font-weight:bold;margin-bottom:6px">' + title +
+      ' <button id="p3-pop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px">✕</button></div>' +
+      bodyHtml;
+    document.body.appendChild(menu);
+    menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
+      window.innerWidth - (menu.offsetWidth + 24))) + "px";
+    menu.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
+      window.innerHeight - (menu.offsetHeight + 24))) + "px";
+    menu.querySelector("#p3-pop-close").onclick = () => menu.remove();
+    return menu;
+  },
+
+  segLine(h){
+    return '<div style="margin:3px 0"><b>段' + h.no + "</b>　" +
+      esc(h.s.items.map(it => it.ch + (it.mark ? "[" + it.mark + "]" : "")).join("")) + "</div>";
+  },
+
+  /* 双击字：看它出现在哪些韵段 */
+  showSegsOfChar(ch, ev){
+    const hits = [];
+    this.segs.forEach((s, i) => {
+      if (s.items.some(it => it.ch === ch)) hits.push({ no: i + 1, s });
+    });
+    if (!hits.length){ toast("没有含「" + ch + "」的韵段"); return; }
+    this.popup('字「' + esc(ch) + "」所在韵段（" + hits.length + "）",
+      hits.map(h => this.segLine(h)).join(""), ev);
+  },
+
+  /* 右击交点格：看 A 组与 B 组同押的全部韵段 */
+  showPairSegs(ri, ci, ev){
+    const st = this.stats;
+    if (!st) return;
+    if (ri === ci){ toast("对角格是自押韵次，没有韵对"); return; }
+    const A = st.rows[ri].items, B = st.cols[ci].items;
+    const inA = y => A.indexOf(y) >= 0, inB = y => B.indexOf(y) >= 0;
+    const hits = [];
+    this.segs.forEach((s, i) => {
+      const ys = s.items.map(it => it.ym || "");
+      let hit = false;
+      if (this.unit === "yunzu"){
+        hit = ys.some(inA) && ys.some(inB);
+      } else {
+        for (let j = 0; j < ys.length - 1 && !hit; j++){
+          const a = ys[j], b = ys[j + 1];
+          if (!a || !b) continue;
+          if ((inA(a) && inB(b)) || (inB(a) && inA(b))) hit = true;
+        }
+      }
+      if (hit) hits.push({ no: i + 1, s });
+    });
+    const name = st.rows[ri].name + " × " + st.cols[ci].name;
+    if (!hits.length){ toast(name + "：没有同押的韵段"); return; }
+    this.popup(name + " 同押韵段（" + hits.length + "）",
+      hits.map(h => this.segLine(h)).join(""), ev);
+  },
+
+  /* 右击字：把该字的韵母移到某个组（需已建组） */
+  showGroupMenu(ch, ev){
+    if (!this.groups.length){ toast("先在「三、计算口径」里建好组（一键分组或添加组）"); return; }
+    const item = this.segs.flatMap(s => s.items).find(x => x.ch === ch);
+    if (!item || !item.ym){ toast("「" + ch + "」没有确定的韵母"); return; }
+    const y = item.ym;
+    const old = document.getElementById("p3-popmenu");
+    if (old) old.remove();
+    const menu = document.createElement("div");
+    menu.id = "p3-popmenu";
+    menu.style.cssText = "position:fixed;z-index:60;background:#fffdf6;border:1px solid #d8d2c4;" +
+      "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
+      "line-height:1.7;max-width:min(520px,90vw);max-height:60vh;overflow:auto";
+    menu.innerHTML = '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) +
+      "」（韵母 " + esc(y) + "）移到组：</div>" +
+      this.groups.map((g, gi) =>
+        '<button class="p3-gpick" data-gi="' + gi + '">' + esc(g.name) + "</button>").join("") +
+      '<button class="p3-gpick" data-gi="-1">未分组</button>';
+    document.body.appendChild(menu);
+    menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
+      window.innerWidth - (menu.offsetWidth + 24))) + "px";
+    menu.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
+      window.innerHeight - (menu.offsetHeight + 24))) + "px";
+    menu.querySelectorAll(".p3-gpick").forEach(b => b.onclick = () => {
+      const gi = parseInt(b.dataset.gi, 10);
+      this.moveUnitToGroup(y, gi);
+      const gname = gi >= 0 && this.groups[gi] ? this.groups[gi].name : "未分组";
+      menu.remove();
+      toast("「" + y + "」已移到 " + gname);
+    });
+  },
+
   buildYmIndex(){
     const order = [], info = {};
     const d = DataHub.get("中古音韵地位表.csv");
@@ -414,17 +512,42 @@ const P3 = {
   afterData(){
     if (!this.ymOrder.length) this.buildYmIndex();
     if (!this.unitOrder.length) this.buildUnitIndex();
-    const used = new Set();
-    this.segs.forEach(s => s.items.forEach(it => { if (it.ym) used.add(it.ym); }));
+    const used = this.usedYms();
     this.groups.forEach(g => g.items = g.items.filter(y => used.has(y)));
-    const assigned = new Set();
-    this.groups.forEach(g => g.items.forEach(y => assigned.add(y)));
-    const order = this.unitOrder.length ? this.unitOrder : this.ymOrder;
-    this.pool = order.filter(y => used.has(y) && !assigned.has(y));
+    this.syncPool();
     this.stats = null;
     this.renderPool();
     this.renderSegs();
     this.renderMatrix();
+  },
+
+  /* 重算未分组池：只留「韵段里出现、但没进任何组」的韵母 */
+  syncPool(){
+    const used = this.usedYms();
+    const assigned = new Set();
+    this.groups.forEach(g => g.items.forEach(y => assigned.add(y)));
+    const order = this.unitOrder.length ? this.unitOrder : this.ymOrder;
+    this.pool = order.filter(y => used.has(y) && !assigned.has(y));
+  },
+
+  /* 组的排序键：先摄（合并组按前者：江宕→江、止蟹→止、梗曾→梗），再等（一二三四），再韵目 */
+  groupSheIdx(g){
+    if (g.name.indexOf("江宕") === 0) return p3idx(P3_SHE_ORDER, "江");
+    if (g.name.indexOf("止蟹") === 0) return p3idx(P3_SHE_ORDER, "止");
+    if (g.name.indexOf("梗曾") === 0) return p3idx(P3_SHE_ORDER, "梗");
+    const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+    return p3idx(P3_SHE_ORDER, info.she);
+  },
+  sortGroups(){
+    const keyOf = (g) => {
+      const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+      const d = "一二三四".indexOf(info.deng);
+      return [this.groupSheIdx(g), d < 0 ? 9 : d, p3idx(P3_YUN_ORDER, info.yun)];
+    };
+    this.groups.sort((a, b) => {
+      const ka = keyOf(a), kb = keyOf(b);
+      return (ka[0] - kb[0]) || (ka[1] - kb[1]) || (ka[2] - kb[2]);
+    });
   },
 
   /* ---------- 分组（韵部） ---------- */
@@ -441,6 +564,8 @@ const P3 = {
     if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
     this.groups = this.unitOrder.filter(y => used.has(y)).map(y => ({ name: y, items: [y] }));
+    this.sortGroups();
+    this.syncPool();
     this.renderPool();
     this.renderMatrix();
   },
@@ -461,6 +586,8 @@ const P3 = {
       (byKey[key] = byKey[key] || []).push(y);
     });
     this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
+    this.sortGroups();
+    this.syncPool();
     this.renderPool();
     this.renderMatrix();
   },
@@ -477,6 +604,19 @@ const P3 = {
       const g = this.groups[parseInt(to, 10)];
       if (g) g.items.push(y);
     }
+    this.syncPool();
+    this.renderPool();
+    this.renderMatrix();
+  },
+
+  /* 把某韵母整体移到指定组（-1＝未分组） */
+  moveUnitToGroup(y, gi){
+    this.groups.forEach(g => {
+      const i = g.items.indexOf(y);
+      if (i >= 0) g.items.splice(i, 1);
+    });
+    if (gi >= 0 && this.groups[gi]) this.groups[gi].items.push(y);
+    this.syncPool();
     this.renderPool();
     this.renderMatrix();
   },
@@ -638,13 +778,15 @@ const P3 = {
   },
 
   /* ---------- 着色 ---------- */
+  /* 50–90 在红（I<50）与蓝（I>90）之间按 RGB 线性过渡，不经过绿色 */
   colorOf(I){
     if (I == null || isNaN(I)) return "";
-    if (I < 50) return "background:hsl(0,72%,90%);color:#8c2f22";
-    if (I > 90) return "background:hsl(220,68%,87%);color:#1c3f80";
+    if (I <= 50) return "background:rgb(248,211,211);color:#8c2f22";
+    if (I >= 90) return "background:rgb(199,219,244);color:#1c3f80";
     const t = (I - 50) / 40;
-    const hue = Math.round(t * 220);
-    return "background:hsl(" + hue + ",68%," + (93 - Math.round(t * 3)) + "%);color:#2c2a25";
+    const RED = [248, 211, 211], BLUE = [199, 219, 244];
+    const c = RED.map((v, i) => Math.round(v + (BLUE[i] - v) * t));
+    return "background:rgb(" + c.join(",") + ");color:#2c2a25";
   },
 
   /* ---------- 渲染 ---------- */
@@ -676,17 +818,9 @@ const P3 = {
       host.innerHTML = '<div class="mount-note">尚未计算。先取数 → 分组 → 点「计算离合指数」。</div>';
       return;
     }
-    const mName = this.method === "trad" ? "传统法（朱晓农）" : "msoeg 法（Excel 原式）";
-    const uName = this.unit === "yunci" ? "韵次（相邻两韵脚相押）" : "韵组（段内任意两韵脚）";
     const tri = this.rowMode === "group";
-    let html = '<div class="stats-line">韵段 ' + st.segCount + " 段 · " + mName +
-      " · 统计单位：" + uName +
-      " · 行=" + (tri ? "韵部" : "韵母") + " · 列=韵部（组）" +
-      (tri ? "　左下＝韵次、右上＝指数（以对角为轴对称同色）；对角深蓝、横杠深红" : "") +
-      (this.method === "msoeg" ? "　msoeg：Z=字次、S=平方和（Excel 原式）" : "") +
-      "　<span class=\"jch\"><span class=\"jchar\" style=\"color:#c0392b\">■</span>I&lt;50 红</span>" +
-      "<span class=\"jch\"><span class=\"jchar\" style=\"color:#c8a02e\">■</span>50–90 渐变</span>" +
-      "<span class=\"jch\"><span class=\"jchar\" style=\"color:#2f5fbf\">■</span>I&gt;90 蓝</span></div>";
+    let html = '<div class="stats-line">韵段 ' + st.segCount +
+      " 段 · 行列=韵部组 · 左下＝韵次 · 右上＝离合指数</div>";
 
     /* 主表：阶梯形双曲线（左下=韵次，右上=离合指数） */
     html += '<div style="overflow:auto;max-height:68vh"><table class="p3-mt"><thead><tr>' +
@@ -694,29 +828,30 @@ const P3 = {
       st.cols.map(c => "<th>" + esc(c.name) + "</th>").join("") +
       "</tr></thead><tbody>";
     st.rows.forEach((r, ri) => {
-      html += "<tr><th>" + esc(r.name) + '</th><td class="p3-z">' + r.z + "</td>";
+      html += '<tr><th draggable="true" data-g="' + ri + '" title="拖动可调行/列顺序">' +
+        esc(r.name) + '</th><td class="p3-z">' + r.z + "</td>";
       r.cells.forEach((cell, ci) => {
         let cls = "p3-cell", style = "", text;
         if (tri && ci > ri){
-          /* 右上三角：指数区。有数据按 50/90 三档；无互押＝深红横杠 */
+          /* 右上三角：指数区。有数据按 50/90 三档；无互押＝红底横杠（同 I<50 红） */
           cls += " p3-i" + (ci === ri + 1 ? " p3-edge" : "");
           if (cell.O){ text = cell.I.toFixed(1); style = this.colorOf(cell.I); }
-          else { text = "—"; style = "background:#a93226;color:#fbe3de"; }
+          else { text = "—"; style = "background:rgb(248,211,211);color:#8c2f22"; }
         } else if (tri && ci === ri){
-          /* 对角：深蓝（阶梯线在此折行） */
+          /* 对角：蓝（同 I>90 蓝，阶梯线在此折行） */
           cls += " p3-diag" + (ri > 0 ? " p3-diagtop" : "");
           text = cell.value || "";
         } else if (tri){
           /* 左下三角：与右上以对角为轴对称（同色底，显示韵次） */
           cls += " p3-n";
           text = cell.value || "";
-          style = cell.O ? this.colorOf(cell.I) : "background:#a93226";
+          style = cell.O ? this.colorOf(cell.I) : "background:rgb(248,211,211)";
         } else {
           text = cell.value || "";
           style = this.colorOf(cell.I);
         }
-        html += '<td class="' + cls + '"' + (style ? ' style="' + style + '"' : "") + ">" +
-          text + "</td>";
+        html += '<td class="' + cls + '" data-ri="' + ri + '" data-ci="' + ci + '"' +
+          (style ? ' style="' + style + '"' : "") + ">" + text + "</td>";
       });
       html += "</tr>";
     });
@@ -818,10 +953,11 @@ const P3 = {
     /* 单元格 */
     const cssColor = (I) => {
       if (I == null || isNaN(I)) return null;
-      if (I < 50) return "hsl(0,72%,90%)";
-      if (I > 90) return "hsl(220,68%,87%)";
+      if (I <= 50) return "rgb(248,211,211)";
+      if (I >= 90) return "rgb(199,219,244)";
       const t = (I - 50) / 40;
-      return "hsl(" + Math.round(t * 220) + ",68%," + (93 - Math.round(t * 3)) + "%)";
+      const R = [248, 211, 211], B = [199, 219, 244];
+      return "rgb(" + R.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")";
     };
     rows.forEach((r, ri) => {
       const y = yStart + ri * rowH;
@@ -834,15 +970,15 @@ const P3 = {
         const x = cellX(ci);
         let bg, text, fg = "#2c2a25";
         if (ci > ri){
-          bg = cell.O ? cssColor(cell.I) : "#a93226";
+          bg = cell.O ? cssColor(cell.I) : "rgb(248,211,211)";
           text = cell.O ? cell.I.toFixed(1) : "—";
-          if (!cell.O) fg = "#fbe3de";
+          if (!cell.O) fg = "#8c2f22";
         } else if (ci === ri){
-          bg = "#1f4e8c"; text = cell.value || ""; fg = "#ffffff";
+          bg = "rgb(199,219,244)"; text = cell.value || ""; fg = "#1c3f80";
         } else {
-          bg = cell.O ? cssColor(cell.I) : "#a93226";
+          bg = cell.O ? cssColor(cell.I) : "rgb(248,211,211)";
           text = cell.value || "";
-          if (!cell.O) fg = "#fbe3de";
+          if (!cell.O) fg = "#8c2f22";
         }
         if (bg){ g.fillStyle = bg; g.fillRect(x, y, cellW, rowH); }
         g.fillStyle = fg; g.font = "18px serif";
@@ -1024,8 +1160,8 @@ registerPage({
         const gi = parseInt(ev.target.dataset.gi, 10);
         const g = P3.groups[gi];
         if (!g) return;
-        P3.pool = P3.pool.concat(g.items);
         P3.groups.splice(gi, 1);
+        P3.syncPool();
         P3.renderPool();
         P3.renderMatrix();
       }
@@ -1065,11 +1201,60 @@ registerPage({
       });
     });
 
-    segp.querySelector("#p3-seglist").addEventListener("click", ev => {
+    /* 韵段明细：单击＝改读音 · 双击＝看所在韵段 · 右键＝韵母移组 */
+    let p3clickTimer = null;
+    const seglist = segp.querySelector("#p3-seglist");
+    seglist.addEventListener("click", ev => {
       const c = ev.target.closest(".chip");
       if (!c) return;
-      P3.showReadMenu(c.dataset.ch, ev);
+      if (p3clickTimer) return;
+      const x = ev.clientX, y = ev.clientY, ch = c.dataset.ch;
+      p3clickTimer = setTimeout(() => {
+        p3clickTimer = null;
+        P3.showReadMenu(ch, { clientX: x, clientY: y });
+      }, 240);
     });
+    seglist.addEventListener("dblclick", ev => {
+      const c = ev.target.closest(".chip");
+      if (!c) return;
+      if (p3clickTimer){ clearTimeout(p3clickTimer); p3clickTimer = null; }
+      P3.showSegsOfChar(c.dataset.ch, ev);
+    });
+    seglist.addEventListener("contextmenu", ev => {
+      const c = ev.target.closest(".chip");
+      if (!c) return;
+      ev.preventDefault();
+      P3.showGroupMenu(c.dataset.ch, ev);
+    });
+
+    /* 结果表：右击交点格＝看同押韵段；拖动行头＝调整行列顺序（列随行同步） */
+    const matrixHost = document.getElementById("p3-matrix");
+    if (matrixHost){
+      matrixHost.addEventListener("contextmenu", ev => {
+        const td = ev.target.closest("td.p3-cell");
+        if (!td || td.dataset.ri === undefined) return;
+        ev.preventDefault();
+        P3.showPairSegs(parseInt(td.dataset.ri, 10), parseInt(td.dataset.ci, 10), ev);
+      });
+      matrixHost.addEventListener("dragstart", ev => {
+        const th = ev.target.closest("th[data-g]");
+        if (th){
+          ev.dataTransfer.setData("text/plain", "ROW:" + th.dataset.g);
+          ev.dataTransfer.effectAllowed = "move";
+        }
+      });
+      matrixHost.addEventListener("dragover", ev => {
+        if (ev.target.closest("th[data-g]")) ev.preventDefault();
+      });
+      matrixHost.addEventListener("drop", ev => {
+        const th = ev.target.closest("th[data-g]");
+        const data = ev.dataTransfer.getData("text/plain");
+        if (th && data.indexOf("ROW:") === 0){
+          ev.preventDefault();
+          P3.moveGroup(parseInt(data.slice(4), 10), parseInt(th.dataset.g, 10));
+        }
+      });
+    }
 
     P3.renderPool();
     P3.renderSegs();

@@ -166,6 +166,7 @@ const unparsed = P3.segs.reduce((n, s) => n + s.items.filter(it => !it.ym).lengt
 check("未查到韵母的字为 0（判定表全命中）", unparsed === 0, "未命中 " + unparsed + " 字");
 P3.presetSheDengGroups(false);
 check("按摄+等自动分组成功", P3.groups.length > 5, "组数=" + P3.groups.length);
+check("分组后未分组池为空", P3.pool.length === 0, "池=" + P3.pool.length);
 P3.compute();
 st = P3.stats;
 check("矩阵生成", !!st && st.rows.length === P3.groups.length);

@@ -176,10 +176,13 @@ input[type="number"]{font-size:16px}
 .p3-mt tbody th{background:#f1ede3;text-align:right;font-weight:600}
 .p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
 .p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
-/* 阶梯形双曲线：左右以对角为轴对称同色；对角深蓝、横杠深红，阶梯线分界 */
-.p3-mt td.p3-diag{background:#1f4e8c;color:#fff;font-weight:600}
+/* 阶梯形双曲线：左右以对角为轴对称同色；对角＝蓝档、横杠＝红档，阶梯线分界 */
+.p3-mt td.p3-diag{background:rgb(199,219,244);color:#1c3f80;font-weight:600}
+.p3-mt tbody th[data-g]{cursor:grab}
 .p3-mt td.p3-edge{border-left:2px solid #3f3a32}
 .p3-mt td.p3-diagtop{border-top:2px solid #3f3a32}
+.p3-gpick{margin:3px 4px 0 0;padding:4px 10px;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#fffdf6;font-size:15px}
+.p3-gpick:hover{border-color:var(--accent);color:var(--accent)}
 
 /* 页3 · 韵段明细（多音字改读音） */
 .p3-seg-line{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;padding:5px 0;border-bottom:1px dashed var(--line)}
