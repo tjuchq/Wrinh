@@ -105,7 +105,7 @@ if (st){
   /* 版式：左下＝韵次（p3-n），右上＝离合指数（p3-i） */
   const html = els["p3-matrix"].innerHTML;
   check("版式：右上格显示离合指数 55.6",
-        /<td class="p3-cell p3-i"[^>]*>55\.6<\/td>/.test(html),
+        /<td class="p3-cell p3-i[^"]*"[^>]*>55\.6<\/td>/.test(html),
         html.slice(0, 400));
   check("版式：左下格显示韵次 1",
         /<td class="p3-cell p3-n">1<\/td>/.test(html));

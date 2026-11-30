@@ -89,12 +89,27 @@ const P3 = {
       let m;
       while ((m = re.exec(line))){
         const ch = m[1], mark = (m[2] || "").trim();
-        let ym = "";
-        if (mark.length >= 2) ym = this.normYm(mark.slice(0, -1));   // 韻+等+聲 → 韻+等（归一）
-        else ym = this.lookupYm(ch);
-        items.push({ ch, ym, mark });
+        if (mark.length >= 2){                  // 韵段里显式标了读音
+          items.push({ ch, ym: this.normYm(mark.slice(0, -1)), mark });
+        } else {
+          items.push({ ch, cands: this.lookupCands(ch), mark });
+        }
       }
       if (!items.length) continue;
+      /* 段内消歧：多音字按段内多数「摄」挑读音（如 行→庚、射→清入）；逐字可在韵段明细里再改 */
+      const sheCnt = {};
+      items.forEach(it => {
+        const she = it.ym ? this.sheOfYm(it.ym) : (it.cands[0] && it.cands[0].she);
+        if (she) sheCnt[she] = (sheCnt[she] || 0) + 1;
+      });
+      let maj = "";
+      Object.keys(sheCnt).forEach(k => { if (!maj || sheCnt[k] > sheCnt[maj]) maj = k; });
+      items.forEach(it => {
+        if (it.ym) return;
+        const pick = (maj && it.cands.find(c => c.she === maj)) || it.cands[0];
+        it.ym = pick ? pick.ym : "";
+        delete it.cands;
+      });
       segs.push({ title: line.slice(0, 24), items });
     }
     if (!segs.length){ toast("没有解析到韵段（每行至少一个汉字）"); return false; }
@@ -112,9 +127,40 @@ const P3 = {
   },
 
   lookupYm(ch){
+    const l = this.lookupCands(ch);
+    return l.length ? l[0].ym : "";
+  },
+
+  /* 候选读音：先查本字，查不到再借简繁 / 异体候选（页1 的转换表） */
+  lookupCands(ch){
     if (!this.charMap) this.buildCharMap();
-    const c = this.charMap[ch];
-    return c ? c.ym : "";
+    let list = this.charMap[ch];
+    if (!list){
+      for (const t of this.altChars(ch)){
+        if (this.charMap[t]){ list = this.charMap[t]; break; }
+      }
+    }
+    return list || [];
+  },
+
+  altChars(ch){
+    const out = [];
+    if (typeof P1 !== "undefined"){
+      try{
+        if (!P1.charMap) P1.buildS2T();
+        (P1.charMap.get(ch) || []).forEach(t => out.push(t));
+        P1.charMap.forEach((tards, s) => { if (tards.includes(ch)) out.push(s); });
+        if (!P1.yitiziGraph) P1.buildYitizi();
+        (P1.yitiziGraph.get(ch) || []).forEach(t => out.push(t));
+      }catch(e){ /* 数据未就绪时只按字面匹配 */ }
+    }
+    return out;
+  },
+
+  sheOfYm(ym){
+    if (!this.ymOrder.length) this.buildYmIndex();
+    const info = this.ymInfo[ym];
+    return info ? info.she : "";
   },
 
   /* 读音标识 → 韵母（去声调）：兼容「麻三上」与「[麻三上]」「野[麻三上]」 */
@@ -131,13 +177,16 @@ const P3 = {
     if (d && d.objects){
       d.objects.forEach(o => {
         const ch = (o["字"] || "").trim();
-        if (!ch || map[ch]) return;
         const yun = (o["韻"] || "").trim();
         const deng = (o["等"] || "").trim();
-        if (!yun) return;
-        map[ch] = { ym: this.normYm(yun + deng), yun, deng,
-                    she: (o["攝"] || "").trim(),
-                    pan: (o["判定值"] || "").trim() };
+        if (!ch || !yun) return;
+        const list = map[ch] = map[ch] || [];
+        const ym = this.normYm(yun + deng);
+        if (!list.some(x => x.ym === ym)){
+          list.push({ ym, yun, deng,
+                      she: (o["攝"] || "").trim(),
+                      pan: (o["判定值"] || "").trim() });
+        }
       });
     }
     this.charMap = map;
@@ -310,28 +359,63 @@ const P3 = {
   /* ---------- 分组（韵部） ---------- */
   addGroup(){ this.groups.push({ name: "组" + (this.groups.length + 1), items: [] }); this.renderPool(); },
   delLastGroup(){ this.groups.pop(); this.renderPool(); },
+  usedYms(){
+    const used = new Set();
+    this.segs.forEach(s => s.items.forEach(it => { if (it.ym) used.add(it.ym); }));
+    return used;
+  },
+
+  /* 一键按韵分组：每个韵目（韻）一组 */
+  presetYunGroups(){
+    if (!this.ymOrder.length) this.buildYmIndex();
+    const used = this.usedYms(), byKey = {};
+    this.ymOrder.forEach(y => {
+      if (!used.has(y)) return;
+      const key = (this.ymInfo[y] || {}).yun || y[0];
+      (byKey[key] = byKey[key] || []).push(y);
+    });
+    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
+    this.renderPool();
+    this.renderMatrix();
+  },
+
+  /* 一键按摄分组：16 摄；mergeClose 时 江宕/止蟹/梗曾 合并 */
   presetSheGroups(mergeClose){
     if (!this.ymOrder.length) this.buildYmIndex();
-    const used = new Set(this.pool);
-    let groups = Object.keys(P3_YUNMU2SHE).map(she => ({
-      name: she,
-      items: this.ymOrder.filter(y => P3_YUNMU2SHE[she].includes(y[0]) && used.has(y))
-    })).filter(g => g.items.length);
-    if (mergeClose){
-      const merge = (a, b, name) => {
-        const ga = groups.find(g => g.name === a), gb = groups.find(g => g.name === b);
-        if (ga && gb){
-          ga.items = ga.items.concat(gb.items);
-          ga.name = name;
-          groups = groups.filter(g => g !== gb);
-        }
-      };
-      merge("江", "宕", "江宕");
-      merge("止", "蟹", "止蟹");
-      merge("梗", "曾", "梗曾");
-    }
-    this.groups = groups;
+    const used = this.usedYms();
+    const mergeMap = mergeClose
+      ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
+    const byKey = {};
+    this.ymOrder.forEach(y => {
+      if (!used.has(y)) return;
+      let she = this.ymInfo[y] ? this.ymInfo[y].she : "";
+      if (!she) return;
+      if (mergeMap && mergeMap[she]) she = mergeMap[she];
+      (byKey[she] = byKey[she] || []).push(y);
+    });
+    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
     this.renderPool();
+    this.renderMatrix();
+  },
+
+  /* 一键按摄等分组：同一摄内按切韵等再分（组名＝摄+等）；mergeClose 同上合并 */
+  presetSheDengGroups(mergeClose){
+    if (!this.ymOrder.length) this.buildYmIndex();
+    const used = this.usedYms();
+    const mergeMap = mergeClose
+      ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
+    const byKey = {};
+    this.ymOrder.forEach(y => {
+      if (!used.has(y)) return;
+      const info = this.ymInfo[y];
+      if (!info || !info.she) return;
+      const she = (mergeMap && mergeMap[info.she]) || info.she;
+      const key = she + (info.deng || "");
+      (byKey[key] = byKey[key] || []).push(y);
+    });
+    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
+    this.renderPool();
+    this.renderMatrix();
   },
   moveYm(y, from, to){
     if (from === to) return;
@@ -524,7 +608,7 @@ const P3 = {
     let html = '<div class="stats-line">韵段 ' + st.segCount + " 段 · " + mName +
       " · 统计单位：" + uName +
       " · 行=" + (tri ? "韵部" : "韵母") + " · 列=韵部（组）" +
-      (tri ? "　左下蓝底＝自押/相押韵次，右上红底＝离合指数（斜线为界）" : "") +
+      (tri ? "　左下青底＝自押/相押韵次，右上粉底＝离合指数（阶梯线为界）" : "") +
       (this.method === "msoeg" ? "　Z＝每字字次平方和（Excel 口径）" : "") +
       "　<span class=\"jch\"><span class=\"jchar\" style=\"color:#c0392b\">■</span>I&lt;50 红</span>" +
       "<span class=\"jch\"><span class=\"jchar\" style=\"color:#c8a02e\">■</span>50–90 渐变</span>" +
@@ -540,16 +624,16 @@ const P3 = {
       r.cells.forEach((cell, ci) => {
         let cls = "p3-cell", style = "", text;
         if (tri && ci > ri){
-          /* 右上三角：整片红底＝指数区；只有 50–90 渐变、>90 蓝 */
-          cls += " p3-i";
+          /* 右上三角：整片粉底＝指数区；只有 50–90 渐变、>90 蓝 */
+          cls += " p3-i" + (ci === ri + 1 ? " p3-edge" : "");
           text = cell.O ? cell.I.toFixed(1) : "—";
           style = cell.O ? this.colorOf(cell.I) : "background:#fbecec;color:var(--muted)";
         } else if (tri && ci === ri){
-          /* 对角：自押韵次，斜线分界（左下蓝 / 右上红） */
-          cls += " p3-n p3-diag";
+          /* 对角：自押韵次（阶梯线在此折行） */
+          cls += " p3-n p3-diag" + (ri > 0 ? " p3-diagtop" : "");
           text = cell.value || "";
         } else if (tri){
-          /* 左下三角：韵次，蓝底 */
+          /* 左下三角：韵次，青底 */
           cls += " p3-n";
           text = cell.value || "";
         } else {
@@ -562,31 +646,6 @@ const P3 = {
       html += "</tr>";
     });
     html += "</tbody></table></div>";
-
-    /* 韵对判定清单 */
-    const pairs = [];
-    st.rows.forEach((r, ri) => r.cells.forEach((cell, ci) => {
-      if (ri >= ci) return;
-      if (!cell.O) return;
-      pairs.push({ a: st.rows[ri].name, b: st.cols[ci].name, O: cell.O,
-                   I: cell.I, num: cell.num, den: cell.den, L: cell.L });
-    }));
-    pairs.sort((x, y) => y.I - x.I);
-    const msoeg = this.method === "msoeg";
-    html += '<h3 style="margin-top:16px">韵对判定</h3><table class="p3-mt"><thead><tr>' +
-      "<th>韵对</th><th>互押韵次</th>" + (msoeg ? "<th>分子</th><th>分母</th>" : "<th>L</th>") +
-      "<th>离合指数 I</th><th>判定</th></tr></thead><tbody>";
-    pairs.forEach(p => {
-      const judge = p.I >= 90 ? "可合（I≥90）"
-        : (p.I >= 50 ? "关系密切（50≤I&lt;90，按你的要求不做检验）" : "分用（I&lt;50）");
-      html += "<tr><td>" + esc(p.a) + " — " + esc(p.b) + "</td><td>" + p.O + "</td>" +
-        (msoeg ? "<td>" + p.num + "</td><td>" + (p.den ? p.den.toFixed(4) : "0") + "</td>"
-               : "<td>" + p.L + "</td>") +
-        '<td style="' + this.colorOf(p.I) + '">' + p.I.toFixed(1) +
-        "</td><td>" + judge + "</td></tr>";
-    });
-    if (!pairs.length) html += '<tr><td colspan="6">（没有互押韵次）</td></tr>';
-    html += "</tbody></table>";
 
     host.innerHTML = html;
   },
@@ -647,6 +706,101 @@ const P3 = {
     }));
     downloadFile("押韵分析_" + stamp() + ".txt", lines.join("\r\n"), "text/plain;charset=utf-8");
   },
+
+  /* ---------- 导出图片（canvas 手绘，版式同页面：青底韵次 / 粉底指数 / 阶梯线） ---------- */
+  exportPNG(){
+    const st = this.stats;
+    if (!st){ toast("先计算再导出"); return; }
+    const rows = st.rows, cols = st.cols, n = cols.length;
+    if (!n){ toast("没有可导出的列"); return; }
+    const labelW = 96, zW = 88, cellW = 96, rowH = 48, headH = 56, pad = 24, titleH = 46;
+    const W = pad * 2 + labelW + zW + n * cellW;
+    const H = pad * 2 + titleH + headH + rows.length * rowH;
+    const c = document.createElement("canvas");
+    const scale = 2;
+    c.width = W * scale; c.height = H * scale;
+    const g = c.getContext("2d");
+    g.scale(scale, scale);
+    g.fillStyle = "#fffdf6"; g.fillRect(0, 0, W, H);
+    g.textBaseline = "middle"; g.textAlign = "center";
+
+    const mName = this.method === "trad" ? "传统法（朱晓农）" : "msoeg 法（Excel 原式）";
+    g.fillStyle = "#2c2a25"; g.font = "600 22px serif";
+    g.fillText("韵离合指数表（" + mName + "）", W / 2, pad + 12);
+
+    const x0 = pad, y0 = pad + titleH;
+    const yStart = y0 + headH;
+    const cellX = (j) => x0 + labelW + zW + j * cellW;
+
+    /* 表头 */
+    g.fillStyle = "#f1ede3";
+    g.fillRect(x0, y0, labelW + zW + n * cellW, headH);
+    g.fillStyle = "#2c2a25"; g.font = "600 18px serif";
+    g.fillText("韵部", x0 + labelW / 2, y0 + headH / 2);
+    g.fillText("字次", x0 + labelW + zW / 2, y0 + headH / 2);
+    cols.forEach((cl, j) => g.fillText(cl.name, cellX(j) + cellW / 2, y0 + headH / 2));
+
+    /* 单元格 */
+    const cssColor = (I) => {
+      if (I == null || isNaN(I)) return null;
+      if (I < 50) return "hsl(0,72%,90%)";
+      if (I > 90) return "hsl(220,68%,87%)";
+      const t = (I - 50) / 40;
+      return "hsl(" + Math.round(t * 220) + ",68%," + (93 - Math.round(t * 3)) + "%)";
+    };
+    rows.forEach((r, ri) => {
+      const y = yStart + ri * rowH;
+      g.fillStyle = "#f1ede3"; g.fillRect(x0, y, labelW, rowH);
+      g.fillStyle = "#2c2a25"; g.font = "600 18px serif"; g.textAlign = "right";
+      g.fillText(r.name, x0 + labelW - 10, y + rowH / 2);
+      g.textAlign = "center"; g.fillStyle = "#8a857a"; g.font = "17px serif";
+      g.fillText(String(r.z), x0 + labelW + zW / 2, y + rowH / 2);
+      r.cells.forEach((cell, ci) => {
+        const x = cellX(ci);
+        let bg, text, fg = "#2c2a25";
+        if (ci > ri){
+          bg = cell.O ? cssColor(cell.I) : "#fbecec";
+          text = cell.O ? cell.I.toFixed(1) : "—";
+          if (!cell.O) fg = "#b7a9a0";
+        } else {
+          bg = "#e2f4f6";
+          text = cell.value || "";
+        }
+        if (bg){ g.fillStyle = bg; g.fillRect(x, y, cellW, rowH); }
+        g.fillStyle = fg; g.font = "18px serif";
+        if (text) g.fillText(text, x + cellW / 2, y + rowH / 2);
+      });
+    });
+
+    /* 网格 */
+    g.strokeStyle = "#d8d2c4"; g.lineWidth = 1;
+    for (let j = 0; j <= n; j++){
+      const x = cellX(j);
+      g.beginPath(); g.moveTo(x, y0); g.lineTo(x, yStart + rows.length * rowH); g.stroke();
+    }
+    for (let i = 0; i <= rows.length; i++){
+      const y = yStart + i * rowH;
+      g.beginPath(); g.moveTo(x0, y); g.lineTo(cellX(n), y); g.stroke();
+    }
+    g.strokeRect(x0, y0, labelW + zW + n * cellW, headH + rows.length * rowH);
+
+    /* 阶梯线（对角分界） */
+    g.strokeStyle = "#3f3a32"; g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(cellX(1), yStart);
+    for (let i = 0; i < n - 1; i++){
+      g.lineTo(cellX(i + 1), yStart + (i + 1) * rowH);
+      g.lineTo(cellX(i + 2), yStart + (i + 1) * rowH);
+    }
+    g.lineTo(cellX(n), yStart + n * rowH);
+    g.stroke();
+
+    if (c.toBlob){
+      c.toBlob(b => downloadFile("韵离合指数表_" + stamp() + ".png", b, "image/png"), "image/png");
+    } else {
+      downloadFile("韵离合指数表_" + stamp() + ".png", c.toDataURL("image/png"), "image/png");
+    }
+  },
 };
 
 /* ============ 页面注册：③ 押韵分析（不超切） ============ */
@@ -703,19 +857,14 @@ registerPage({
       "</div>" +
       '<div class="opt-row" style="margin-top:8px">' +
       "<span>统计单位：</span>" +
-      '<label><input type="radio" name="p3-unit" value="yunci" checked> 韵次（相邻两韵脚相押）</label>' +
-      '<label><input type="radio" name="p3-unit" value="yunzu"> 韵组（段内任意两韵脚）</label>' +
-      "</div>" +
-      '<div class="opt-row" style="margin-top:8px">' +
-      "<span>表行：</span>" +
-      '<label><input type="radio" name="p3-rowmode" value="group" checked> 韵部（组）</label>' +
-      '<label><input type="radio" name="p3-rowmode" value="yunmu"> 韵母（未合并）</label>' +
-      '<span class="mount-note" style="margin:0">表列一律为韵部（组）</span>' +
+      '<label><input type="radio" name="p3-unit" value="yunci" checked> 相邻两韵脚相押</label>' +
+      '<label><input type="radio" name="p3-unit" value="yunzu"> 段内任意两韵脚</label>' +
       "</div>" +
       '<div class="btn-row">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
       '<button id="p3-exp">导出 Excel</button>' +
       '<button id="p3-extxt">导出 TXT</button>' +
+      '<button id="p3-expimg">导出图片</button>' +
       "</div>";
     el.appendChild(calc);
 
@@ -731,8 +880,10 @@ registerPage({
       '<div class="btn-row">' +
       '<button id="p3-g-add">添加组</button>' +
       '<button id="p3-g-del">删除末组</button>' +
+      '<button id="p3-g-yun">一键按韵分组</button>' +
       '<button id="p3-g-she">一键按摄分组</button>' +
-      '<button id="p3-g-she2">一键按摄分组（江宕/止蟹/梗曾合并）</button>' +
+      '<button id="p3-g-shed">一键按摄等分组</button>' +
+      '<button id="p3-g-shed2">一键按摄等分组（江宕/止蟹/梗曾合并）</button>' +
       '<span class="mount-note" style="margin:0">未分组的韵母不参与统计</span>' +
       "</div>" +
       '<div class="yg-wrap" id="p3-groups"></div>' +
@@ -777,19 +928,17 @@ registerPage({
         P3.unit = ev.target.value;
         if (P3.stats) P3.compute(); else P3.renderMatrix();
       }));
-    calc.querySelectorAll('input[name="p3-rowmode"]').forEach(r =>
-      r.addEventListener("change", ev => {
-        P3.rowMode = ev.target.value;
-        if (P3.stats) P3.compute(); else P3.renderMatrix();
-      }));
     calc.querySelector("#p3-calc").addEventListener("click", () => P3.compute());
     calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
     calc.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
+    calc.querySelector("#p3-expimg").addEventListener("click", () => P3.exportPNG());
 
     grp.querySelector("#p3-g-add").addEventListener("click", () => P3.addGroup());
     grp.querySelector("#p3-g-del").addEventListener("click", () => P3.delLastGroup());
+    grp.querySelector("#p3-g-yun").addEventListener("click", () => P3.presetYunGroups());
     grp.querySelector("#p3-g-she").addEventListener("click", () => P3.presetSheGroups(false));
-    grp.querySelector("#p3-g-she2").addEventListener("click", () => P3.presetSheGroups(true));
+    grp.querySelector("#p3-g-shed").addEventListener("click", () => P3.presetSheDengGroups(false));
+    grp.querySelector("#p3-g-shed2").addEventListener("click", () => P3.presetSheDengGroups(true));
     grp.addEventListener("change", ev => {
       if (ev.target.classList.contains("gname")){
         const gi = parseInt(ev.target.dataset.gi, 10);
