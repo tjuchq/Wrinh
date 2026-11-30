@@ -156,7 +156,7 @@ const P3 = {
     let s2t = [];
     if (typeof P1 !== "undefined"){
       try{
-        if (!P1.charMap) P1.buildS2T();
+        if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
         s2t = P1.charMap.get(ch) || [];
       }catch(e){ /* 数据未就绪时只按字面匹配 */ }
     }
@@ -179,10 +179,10 @@ const P3 = {
     const out = [];
     if (typeof P1 !== "undefined"){
       try{
-        if (!P1.charMap) P1.buildS2T();
+        if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
         (P1.charMap.get(ch) || []).forEach(t => out.push(t));
         P1.charMap.forEach((tards, s) => { if (tards.includes(ch)) out.push(s); });
-        if (!P1.yitiziGraph) P1.buildYitizi();
+        if (!P1.yitiziGraph || !P1.yitiziGraph.size) P1.buildYitizi();
         (P1.yitiziGraph.get(ch) || []).forEach(t => out.push(t));
       }catch(e){ /* 数据未就绪时只按字面匹配 */ }
     }
@@ -1225,7 +1225,7 @@ registerPage({
     "1. 提供两种方法：① <b>传统法</b>（朱晓农《北宋中原韵辙考》）；② <b>msoeg 法</b>（参见其知乎文章），均不进行卡方检验。<br>" +
     "2. 表格阶梯形双曲线左下＝各韵自押/相押韵次，右上＝各韵之间的离合指数；着色：I&lt;50 红、50–90 渐变、I&gt;90 蓝。<br>" +
     "3. 下方拖拽面板把韵母并成韵组，每组即矩阵的一列，组内视为押韵。",
-  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "异体字表.csv", "简繁词组.csv"],
 
   mount(el){
     el.innerHTML = "";
@@ -1488,6 +1488,12 @@ registerPage({
   },
 
   render(){
+    /* 依赖表未全部就绪时不自动载入 */
+    const ready = this.deps.every(n => {
+      const d = (typeof DataHub !== "undefined") && DataHub.get(n);
+      return d && d.objects && d.objects.length;
+    });
+    if (!ready) return;
     if (!P3.ymOrder.length) P3.buildYmIndex();
     const has = typeof P1 !== "undefined" && P1.state &&
                 P1.state.results && P1.state.results.length;

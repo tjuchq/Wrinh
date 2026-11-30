@@ -1348,7 +1348,8 @@ const P2Graph = {
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) + "」改组" +
       ' <button id="p2-grp-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
-      '只改这个字（同字形节点一并）：<select id="p2-grp-sel" style="min-width:200px">' +
+      '只改这个字（同字形节点一并）；若该字形含不同读音，请先右键改读音再改组：' +
+      '<select id="p2-grp-sel" style="min-width:200px">' +
       '<option value="">（恢复自动分组）</option>' +
       opts.map(o => '<option value="' + esc(o.v) + '"' + (cur === o.v ? " selected" : "") +
         ">" + esc(o.label) + "</option>").join("") +
@@ -1470,13 +1471,13 @@ const P2Graph = {
     const set = new Set([ch]);
     try{
       if (typeof P1 !== "undefined"){
-        if (!P1.charMap) P1.buildS2T();
+        if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
         (P1.charMap.get(ch) || []).forEach(t => set.add(t));
         /* 反向：图中简体、输入繁体（charMap 反查） */
         P1.charMap.forEach((tards, s) => {
           if (tards.includes(ch)) set.add(s);
         });
-        if (!P1.yitiziGraph) P1.buildYitizi();
+        if (!P1.yitiziGraph || !P1.yitiziGraph.size) P1.buildYitizi();
         (P1.yitiziGraph.get(ch) || []).forEach(t => set.add(t));
       }
     }catch(e){ /* 数据未就绪时按字面匹配 */ }
@@ -1529,7 +1530,8 @@ registerPage({
   title: "韵脚力导向图",
   tag: { text: "已开发", cls: "tag-ok" },
   desc: "1. 以韵脚字为节点、相押关系为边绘制：相押越多、关系越近的字聚集越紧；<br>2. 连接算法可选「顺次连接（默认）」或「两两连接」，系联默认同字异音分字，可勾选合并；<br>3. 着色方式三选一：不着色（默认，统一墨色）/ 按聚类 / 按切韵韵母组（同韵异等为不同韵母，可在下方拖拽面板分组+一键按摄分组）；<br>4. 图中单字可修改颜色：把字直接挪到所选颜色的组，着色与导出都按改后的为准；双击图中字可查看所在韵段；右击图中字可修改多音字读音（可选仅某一韵段或所有韵段，改后将按新读音重建图形并回写页1或粘贴框）。",
-  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
+         "异体字表.csv", "简繁词组.csv"],
 
   mount(el){
     el.innerHTML = "";
@@ -1798,6 +1800,12 @@ registerPage({
     /* 打开页面不自动生成 P2_韵字共现 等旧数据；
        默认数据 = 示例韵段（可直接载入绘制），页1有结果则优先用页1结果 */
     if (this.manual || this.autoDone) return;
+    /* 依赖表未全部就绪时不自动载入（否则会用半套数据生成 0 节点图） */
+    const ready = this.deps.every(n => {
+      const d = (typeof DataHub !== "undefined") && DataHub.get(n);
+      return d && d.objects && d.objects.length;
+    });
+    if (!ready) return;
     this.autoDone = true;
     const has = typeof P1 !== "undefined" && P1.state &&
                 P1.state.results && P1.state.results.length;

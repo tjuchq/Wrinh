@@ -3,7 +3,7 @@
  * js/pages/p5.js —— 页5 · 辅助查询（v0.13 重做）
  *
  * 三种模式：
- *   A. 单字查询：最多 10 个字（空格可有可无，自动取汉字），逐条列出
+ *   A. 单字查询：最多 20 个字（空格可有可无，自动取汉字），逐条列出
  *      该字在判定表里的全部读音；两种子模式：列地位 / 列拟音（拟音数据
  *      尚未录入，先留接口）。展示字段可勾选（判定值/读音标识/韵母默认关）。
  *      多音字一次列全；判定表未收录时给出简体正字与异体借音候选。
@@ -12,7 +12,7 @@
  *   C. 批量注音：粘贴 ≤3000 字文本，输出每字韵母与拟音（拟音列未录入，
  *      先留接口，输出空值占位）。
  *
- * 结果可导出 TXT（制表符分隔，列 = 当前勾选的字段）。本页只读数据，不写入数据文件。
+ * 结果可导出 Excel（表格）或 TXT（制表符分隔），列 = 当前勾选的字段。本页只读数据，不写入数据文件。
  * ================================================================ */
 
 /* 聲母 → 五十一聲類（照 TshetUinh）：[三等用字, 非三等用字] */
@@ -96,7 +96,7 @@ const P5 = {
   s2tCands(ch){
     if (typeof P1 === "undefined") return [];
     try{
-      if (!P1.charMap) P1.buildS2T();
+      if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
       return P1.charMap.get(ch) || [];
     }catch(e){ return []; }
   },
@@ -181,7 +181,7 @@ const P5 = {
     if (viaSimp.length)
       return { hits: viaSimp, note: "简体，判定表收正字「" + simp.join("、") + "」" };
     if (typeof P1 !== "undefined" && P1.buildYitizi){
-      if (!P1.yitiziGraph) P1.buildYitizi();
+      if (!P1.yitiziGraph || !P1.yitiziGraph.size) P1.buildYitizi();
       const via = [];
       (P1.yitiziGraph.get(ch) || []).forEach(v => {
         (map.get(v) || []).forEach(o => {
@@ -197,8 +197,8 @@ const P5 = {
   runQuery(){
     const chars = this.splitQuery(this.state.query);
     if (!chars.length){ this.state.result = null; return; }
-    if (chars.length > 10) toast("单字查询最多 10 个字，已取前 10 个");
-    const res = chars.slice(0, 10).map(ch => {
+    if (chars.length > 20) toast("单字查询最多 20 个字，已取前 20 个");
+    const res = chars.slice(0, 20).map(ch => {
       const r = this.lookup(ch);
       const hits = r.hits.slice().sort((a, b) => {
         const va = this.VALS.indexOf(a["判定值"]), vb = this.VALS.indexOf(b["判定值"]);
@@ -212,7 +212,6 @@ const P5 = {
 
   /* ---------- B. 反查 ---------- */
   facets(){
-    if (this.facetsMap) return this.facetsMap;
     const map = this.judge();
     const fac = {};
     this.FILTER_FIELDS.forEach(k => { fac[k] = new Set(); });
@@ -223,7 +222,6 @@ const P5 = {
     this.FILTER_FIELDS.forEach(k => {
       out[k] = [...fac[k]].sort((a, b) => a.localeCompare(b, "zh"));
     });
-    this.facetsMap = out;
     return out;
   },
 
@@ -268,40 +266,54 @@ const P5 = {
     });
   },
 
-  /* ---------- 导出（TXT，制表符分隔） ---------- */
-  exportTxt(){
-    const L = [];
-    const push = arr => L.push(arr.join("	"));
+  /* ---------- 导出：Excel（表格形态，优先）/ TXT（制表符分隔） ---------- */
+  buildExportSheet(){
     if (this.state.tab === "one" && this.state.result){
       if (this.state.sub === "yin"){
-        push(["字", "韵母", "中古拟音", "上古拟音"]);
+        const rows = [["字", "韵母", "中古拟音", "上古拟音"]];
         this.state.result.chars.forEach(r => r.hits.forEach(o =>
-          push([r.ch, this.ymOf(o), o["中古拟音"] || "", o["上古拟音"] || ""])));
-      } else {
-        const cols = this.selectedCols();
-        push(["字"].concat(cols));
-        this.state.result.chars.forEach(r => r.hits.forEach(o =>
-          push([r.ch].concat(cols.map(c => this.colVal(o, c))))));
+          rows.push([r.ch, this.ymOf(o), o["中古拟音"] || "", o["上古拟音"] || ""])));
+        return { name: "单字拟音", rows };
       }
+      const cols = this.selectedCols();
+      const rows = [["字"].concat(cols)];
+      this.state.result.chars.forEach(r => r.hits.forEach(o =>
+        rows.push([r.ch].concat(cols.map(c => this.colVal(o, c))))));
+      return { name: "单字查询", rows };
     }
     if (this.state.tab === "filter" && this.state.hits){
       const cols = this.selectedCols();
-      push(["查得字"].concat(cols));
+      const rows = [["查得字"].concat(cols)];
       this.state.hits.forEach(o =>
-        push([o["查得字"]].concat(cols.map(c => this.colVal(o, c)))));
+        rows.push([o["查得字"]].concat(cols.map(c => this.colVal(o, c)))));
+      return { name: "反查结果", rows };
     }
     if (this.state.tab === "batch" && this.state.batchRows){
-      push(["字", "韵母", "读音标识", "中古拟音", "上古拟音"]);
-      this.state.batchRows.forEach(r => push([r.ch, r.ym, r.mark, r.yin, ""]));
+      const rows = [["字", "韵母", "读音标识", "中古拟音", "上古拟音"]];
+      this.state.batchRows.forEach(r => rows.push([r.ch, r.ym, r.mark, r.yin, ""]));
+      return { name: "批量注音", rows };
     }
-    if (!L.length){ toast("没有可导出的结果"); return; }
-    downloadFile("辅助查询_" + stamp() + ".txt", L.join("\r\n"), "text/plain;charset=utf-8");
+    return null;
+  },
+
+  exportXlsx(){
+    const sheet = this.buildExportSheet();
+    if (!sheet){ toast("没有可导出的结果"); return; }
+    downloadFile("辅助查询_" + stamp() + ".xlsx", makeXlsx([sheet]),
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  },
+
+  exportTxt(){
+    const sheet = this.buildExportSheet();
+    if (!sheet){ toast("没有可导出的结果"); return; }
+    const text = sheet.rows.map(row => row.join("\t")).join("\r\n");
+    downloadFile("辅助查询_" + stamp() + ".txt", text, "text/plain;charset=utf-8");
   },
 
   /* ---------- 渲染 ---------- */
   renderOne(){
     const r = this.state.result;
-    if (!r) return '<div class="ds-empty">输入字（可直接连写，最多 10 个）后点「查询」。</div>';
+    if (!r) return '<div class="ds-empty">输入字（可直接连写，最多 20 个）后点「查询」。</div>';
     if (this.state.sub === "yin"){
       let html = '<div class="mount-note">拟音数据尚未录入判定表（中古拟音 / 上古拟音两列为空），此处仅列出韵母；数据到位后自动带出。</div>' +
         '<table><thead><tr><th>字</th><th>韵母</th><th>中古拟音</th><th>上古拟音</th></tr></thead><tbody>';
@@ -380,21 +392,24 @@ const P5 = {
         "</div>" +
         '<div class="fmt-box"><input id="p5-q" type="text" style="width:100%;padding:8px;' +
         'border:1px solid var(--line);border-radius:8px;font-size:17px" ' +
-        'placeholder="输入要查的字（最多 10 个，空格可有可无）" value="' + esc(this.state.query) + '"></div>' +
+        'placeholder="输入要查的字（最多 20 个，空格可有可无）" value="' + esc(this.state.query) + '"></div>' +
         (this.state.sub === "deng" ? this.fieldsHtml() : "") +
         '<div class="btn-row">' +
         '<button id="p5-run" class="btn-primary">查询</button>' +
+        '<button id="p5-xlsx">导出 Excel</button>' +
         '<button id="p5-txt">导出 TXT</button>' +
         "</div>";
     } else if (this.state.tab === "filter"){
       ctrlHtml += this.filterHtml() + this.fieldsHtml() +
         '<div class="btn-row"><button id="p5-runf" class="btn-primary">筛选</button>' +
+        '<button id="p5-xlsx">导出 Excel</button>' +
         '<button id="p5-txt">导出 TXT</button></div>';
     } else {
       ctrlHtml +=
         '<div class="fmt-box"><textarea id="p5-batch" class="input-box" style="min-height:120px" ' +
         'placeholder="粘贴文本（最多 3000 字）">' + esc(this.state.batch) + "</textarea></div>" +
         '<div class="btn-row"><button id="p5-runb" class="btn-primary">批量注音</button>' +
+        '<button id="p5-xlsx">导出 Excel</button>' +
         '<button id="p5-txt">导出 TXT</button></div>';
     }
 
@@ -462,6 +477,8 @@ const P5 = {
     });
     const xb = document.getElementById("p5-txt");
     if (xb) xb.addEventListener("click", () => this.exportTxt());
+    const xl = document.getElementById("p5-xlsx");
+    if (xl) xl.addEventListener("click", () => this.exportXlsx());
   },
 
   fieldsHtml(){
@@ -503,11 +520,12 @@ registerPage({
   title: "辅助查询",
   tag: { text: "已开发 v0.13", cls: "tag-ok" },
   desc: "三种模式：<br>" +
-    "1. <b>单字查询</b>：最多 10 个字（空格可有可无；内置简→繁，简体自动转正字再查），列地位（逐条列出判定表全部读音，展示字段可勾选）或列拟音（拟音未录入，先留接口）；多音字一次列全；未收录时给简体正字与异体借音候选。<br>" +
+    "1. <b>单字查询</b>：最多 20 个字（空格可有可无；内置简→繁，简体自动转正字再查），列地位（逐条列出判定表全部读音，展示字段可勾选）或列拟音（拟音未录入，先留接口）；多音字一次列全；未收录时给简体正字与异体借音候选。<br>" +
     "2. <b>反查</b>：按 韻/等/聲/攝/韻別/組/母/呼/五音/清濁/字母/韻圖等 组合筛选（全部下拉选框），列出库中所有符合条件的字与读音。<br>" +
     "3. <b>批量注音</b>：粘贴 ≤3000 字文本，输出韵母与拟音（拟音接口预留）。<br>" +
-    "结果可导出 TXT。本页只读数据，不写入任何数据文件。",
-  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv", "异体字表.csv"],
+    "结果可导出 Excel / TXT。本页只读数据，不写入任何数据文件。",
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
+         "异体字表.csv", "简繁词组.csv"],
 
   mount(el){
     el.innerHTML = "";

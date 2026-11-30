@@ -184,7 +184,7 @@ const P1 = {
 
   /* 整句转换（题名用）：词组优先，字级取建议项或已选值 */
   convert(text){
-    if (!this.charMap) this.buildS2T();
+    if (!this.charMap || !this.charMap.size) this.buildS2T();
     let out = "";
     let i = 0;
     while (i < text.length){
@@ -208,8 +208,8 @@ const P1 = {
      简繁转换/异体候选只要存在仍在下拉给出。返回 null=无候选交互。 */
   charCands(srcCh){
     if (!this.judgeMap) this.buildJudge();
-    if (!this.charMap) this.buildS2T();
-    if (!this.yitiziGraph) this.buildYitizi();
+    if (!this.charMap || !this.charMap.size) this.buildS2T();
+    if (!this.yitiziGraph || !this.yitiziGraph.size) this.buildYitizi();
     /* v0.10：候选一律收敛到判定表收录的字形（候选未收时用其异体邻居中
        判定表可查的字形替代），保证后续判定零跳转 */
     const conv = t => {
@@ -237,11 +237,11 @@ const P1 = {
 
   /* 字形匹配集（v0.9，搜字/统计用）：字本身 + 简繁转换双向 + 异体字 */
   matchChars(ch){
-    if (!this.charMap) this.buildS2T();
+    if (!this.charMap || !this.charMap.size) this.buildS2T();
     const set = new Set([ch]);
     (this.charMap.get(ch) || []).forEach(t => set.add(t));
     (this.charRev.get(ch) || []).forEach(s => set.add(s));
-    if (!this.yitiziGraph) this.buildYitizi();
+    if (!this.yitiziGraph || !this.yitiziGraph.size) this.buildYitizi();
     (this.yitiziGraph.get(ch) || []).forEach(v => set.add(v));
     return set;
   },
@@ -317,12 +317,12 @@ const P1 = {
         yunmu: (o["韻"] || "") + (o["等"] || "")   // 韻+等（東一/之三，页2韵母用）
       });
     });
-    this.judgeMap = map;
+    if (map.size) this.judgeMap = map;   // 空表不缓存（数据未就绪时下次重建）
     return map;
   },
 
   judgeChar(ch){
-    const entries = (this.judgeMap || this.buildJudge()).get(ch) || [];
+    const entries = ((this.judgeMap && this.judgeMap.size) ? this.judgeMap : this.buildJudge()).get(ch) || [];
     /* v0.9：全部读音都是候选（不再按判定值去重）——野/趣/否这类同判定值
        多音字也可选；音韻地位串 s 作读音唯一键 */
     const seen = new Set();
@@ -343,7 +343,7 @@ const P1 = {
       if (m) return { status: "ok", candidates: [m], via: null };
     }
     /* 异体借音（v0.7）：输入字形优先——读音取判定表可查的异体字，字形保持输入 */
-    if (!this.yitiziGraph) this.buildYitizi();
+    if (!this.yitiziGraph || !this.yitiziGraph.size) this.buildYitizi();
     const cands2 = [];
     const seen2 = new Set();
     (this.yitiziGraph.get(ch) || []).forEach(v => {

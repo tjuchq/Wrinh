@@ -109,9 +109,15 @@ async function boot(){
   };
 
   const updateData = async () => {
+    const bu0 = document.getElementById("boot-update");
+    const be0 = document.getElementById("boot-enter");
+    if (bu0) bu0.disabled = true;
+    if (be0) be0.disabled = true;      // 数据就绪前不可进入，避免空索引
     status.textContent = "正在更新数据…";
     await Promise.all(BOOT_TABLES.map(n => DataHub.load(n)));
     renderStatus();
+    if (bu0) bu0.disabled = false;
+    if (be0) be0.disabled = false;
     toast("数据已更新");
   };
 
@@ -125,7 +131,7 @@ async function boot(){
       try{
         const es = new EventSource("/events");
         es.onopen  = () => setConn(true, "已连接 · 热更新开启");
-        es.onerror = () => setConn(false, "连接断开 · 自动重连中…");
+        es.onerror = () => setConn(false, "热更新未启用（静态托管属正常）");
         es.addEventListener("data-changed", ev => {
           let info = null;
           try { info = JSON.parse(ev.data); } catch(e){ return; }
@@ -152,7 +158,8 @@ async function boot(){
   if (be) be.onclick = () => {
     const pick = document.querySelector('input[name="boot-purpose"]:checked');
     const target = pick ? pick.value : "p1";
-    location.hash = "#/" + target;   // 按用途直达对应页
+    /* 深链接在页2/3/4时保留原页面；其余按用途直达 */
+    if (!/^#\/(p[234])$/.test(location.hash || "")) location.hash = "#/" + target;
     enter();
   };
   await updateData();   // 自动先拉一遍；用户可在启动页再点「更新数据」

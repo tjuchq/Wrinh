@@ -49,7 +49,7 @@ const P6 = {
   s2tCands(ch){
     if (typeof P1 === "undefined") return [];
     try{
-      if (!P1.charMap) P1.buildS2T();
+      if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
       return P1.charMap.get(ch) || [];
     }catch(e){ return []; }
   },
@@ -64,12 +64,10 @@ const P6 = {
   markOf(o){ return P5.markOf(o); },
 
   allYms(){
-    if (this._yms) return this._yms;
     const map = this.judge();
     const s = new Set();
     map.forEach(rows => rows.forEach(o => { const y = this.ymOf(o); if (y) s.add(y); }));
-    this._yms = [...s].sort((a, b) => a.localeCompare(b, "zh"));
-    return this._yms;
+    return [...s].sort((a, b) => a.localeCompare(b, "zh"));
   },
 
   readingsOf(ch){
@@ -288,7 +286,7 @@ registerPage({
     "② <b>邻韵（时代默认）</b>：每个时代的默认邻韵表尚未设置——接口占位；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，列出这些韵母的全部字。" +
     "<br>拟音数据尚未录入，时代目前只作标记。结果可导出 TXT。本页只读数据，不写入任何数据文件。",
-  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "异体字表.csv", "简繁词组.csv"],
 
   mount(el){
     el.innerHTML = "";
