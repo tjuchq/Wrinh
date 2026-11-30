@@ -163,3 +163,22 @@ input[type="number"]{font-size:16px}
   padding:3px 9px;font-size:17px;font-family:var(--serif);cursor:grab;user-select:none}
 .chip:hover{border-color:var(--accent);color:var(--accent)}
 .gbox.pool .chip{opacity:.75}
+
+/* ============================================================
+   页3 · 韵离合指数表（阶梯形双曲线：左下=韵次，右上=离合指数）
+   ============================================================ */
+.p3-mt{border-collapse:separate;border-spacing:0;font-size:16px;white-space:nowrap}
+.p3-mt th,.p3-mt td{border:1px solid var(--line);padding:5px 9px;text-align:center}
+.p3-mt thead th{position:sticky;top:0;background:#f1ede3;z-index:2}
+.p3-mt tbody th{background:#f1ede3;text-align:right;font-weight:600}
+.p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
+.p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
+
+/* 页3 · 韵段明细（多音字改读音） */
+.p3-seg-line{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.p3-segno{color:var(--muted);font-size:14px;min-width:34px;text-align:right;padding-top:5px}
+.p3-ch{cursor:default}
+.p3-ch.p3-poly{cursor:pointer;border-color:#c8a02e}
+.p3-ch.p3-poly:hover{border-color:var(--accent);color:var(--accent)}
+.p3-mk{font-style:normal;font-size:13px;color:var(--muted);margin-left:3px}
+.p3-poly .p3-mk{color:#a5771a}
