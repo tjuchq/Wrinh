@@ -32,19 +32,16 @@ const P5 = {
   NORM_YM_DENG: { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" },
   VALS: ["N", "NQ", "A", "AQ", "Q"],
 
-  /* 可选展示字段：[键, 表头, 默认勾选]
-     顺序照 TshetUinh「音韻地位」属性：音韻地位 → 母呼等類韻系聲（六元组）
-     → 聲類/組/五音/清濁/韻目/韻別/表達式 → 字母/韻圖等/攝 → 表内附加（反切等） */
+  /* 可选展示字段：[键, 表头, 默认勾选]，分三行：
+     第一行 音韻地位；第二行 基本信息＝六元组（母呼等類韻系聲）+ 六项全选；
+     第三行 更多（默认全不选）：聲類/組/五音/清濁/韻目/韻圖等/攝/反切/表達式（表達式最后） */
   FIELDS: [
     ["音韻地位", "音韻地位", 1],
     ["母", "母", 1], ["呼", "呼", 1], ["等", "等", 1], ["類", "類", 1],
     ["韻系", "韻系", 1], ["聲", "聲", 1],
-    ["聲類", "聲類", 0],
-    ["組", "組", 1], ["五音", "五音", 1], ["清濁", "清濁", 1],
-    ["韻目", "韻目", 1], ["韻別", "韻別", 1], ["表達式", "表達式", 0],
-    ["字母", "字母", 1], ["韻圖等", "韻圖等", 1], ["攝", "攝", 1],
-    ["反切", "反切", 1], ["小韻號", "小韻號", 0],
-    ["判定值", "判定值", 0], ["读音标识", "读音标识", 0], ["韵母", "韵母", 0]
+    ["聲類", "聲類", 0], ["組", "組", 0], ["五音", "五音", 0], ["清濁", "清濁", 0],
+    ["韻目", "韻目", 0], ["韻圖等", "韻圖等", 0], ["攝", "攝", 0], ["反切", "反切", 0],
+    ["表達式", "表達式", 0]
   ],
 
   /* 六元组：六项全选联动 */
@@ -52,7 +49,7 @@ const P5 = {
 
   /* 反查下拉字段（与展示字段同名，按上面的顺序排） */
   FILTER_FIELDS: ["母", "呼", "等", "類", "韻系", "聲", "聲類", "組", "五音", "清濁",
-                  "韻目", "韻別", "字母", "韻圖等", "攝"],
+                  "韻目", "韻圖等", "攝"],
 
   state: {
     tab: "one",      // one | filter | batch
@@ -141,8 +138,6 @@ const P5 = {
   colVal(o, key){
     if (key === "韻系") return o["韻"] || "";
     if (key === "聲類") return this.shengLeiOf(o);
-    if (key === "读音标识") return this.markOf(o);
-    if (key === "韵母") return this.ymOf(o);
     return o[key] || "";
   },
 
@@ -472,11 +467,17 @@ const P5 = {
   fieldsHtml(){
     const f = this.fields();
     const sextAll = this.SEXT.every(k => f[k]);
-    return '<div class="opt-row" style="margin-top:6px;flex-wrap:wrap">' +
-      '<span>显示字段：</span>' +
+    const cb = (k, label) => '<label><input type="checkbox" data-p5-field="' + esc(k) + '"' +
+      (f[k] ? " checked" : "") + "> " + esc(label) + "</label>";
+    return '<div class="opt-row" style="margin-top:6px;flex-wrap:wrap">显示字段：' +
+      cb("音韻地位", "音韻地位") + "</div>" +
+      '<div class="opt-row" style="margin-top:4px;flex-wrap:wrap">基本信息：' +
+      this.SEXT.map(k => cb(k, k)).join("") +
       '<label><input type="checkbox" id="p5-sext"' + (sextAll ? " checked" : "") + "> 六项全选</label>" +
-      this.FIELDS.map(x => '<label><input type="checkbox" data-p5-field="' + esc(x[0]) + '"' +
-        (f[x[0]] ? " checked" : "") + "> " + esc(x[1]) + "</label>").join("") +
+      "</div>" +
+      '<div class="opt-row" style="margin-top:4px;flex-wrap:wrap">更多：' +
+      ["聲類", "組", "五音", "清濁", "韻目", "韻圖等", "攝", "反切", "表達式"]
+        .map(k => cb(k, k)).join("") +
       "</div>";
   },
 

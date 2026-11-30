@@ -1165,6 +1165,7 @@ const P2Graph = {
       this.wake();
     }, { passive: false });
     cv.addEventListener("mousedown", ev => {
+      if (ev.button !== 0) return;
       const p = this.toWorld(ev);
       const n = this.pick(p);
       this._down = n ? { x: ev.clientX, y: ev.clientY, node: n } : null;
@@ -1192,11 +1193,7 @@ const P2Graph = {
       if (this._down && this.drag && this.drag.node){
         const dx = ev.clientX - this._down.x, dy = ev.clientY - this._down.y;
         if (dx * dx + dy * dy < 16){
-          const inp = document.getElementById("p2-mc-ch");
-          if (inp){
-            inp.value = this._down.node.ch;
-            toast("已选中「" + this._down.node.ch + "」：在右侧下拉选目标组后点「设色」");
-          }
+          this.showGroupMenu(this._down.node, ev);
         }
       }
       this._down = null;
@@ -1321,6 +1318,99 @@ const P2Graph = {
       const c0 = (j.candidates || [])[0];
       if (!c0){ toast("「" + ch + "」无法恢复（判定表未收录）"); return; }
       this.applyReadingChange(ch, c0.s, "all", -1);
+    }
+  },
+
+  /* 左键单击节点：改组小窗（下拉 + 确认修改 / 恢复默认 / 取消 / ✕） */
+  showGroupMenu(n, ev){
+    const old = document.getElementById("p2-grpmenu");
+    if (old) old.remove();
+    if (this.colorMode === "none"){
+      toast("先选择着色模式（按聚类 / 按切韵韵母组）再改组");
+      return;
+    }
+    let opts = [];
+    if (this.colorMode === "cluster"){
+      const groups = this._clusterGroups || [];
+      if (!groups.length){ toast("当前还没有聚类分组"); return; }
+      opts = groups.map((g, gi) => ({ v: g[0] ? g[0].key : "", label: this.clusterGroupName(g, gi) }));
+    } else {
+      const gs = (this.yunmuGroups || []).filter(g => g.items.length);
+      if (!gs.length){ toast("还没有韵母组：先在下方分组面板分组"); return; }
+      opts = gs.map(g => ({ v: g.name, label: g.name + "（" + g.items.length + " 韵母）" }));
+    }
+    const cur = this.colorMode === "cluster"
+      ? (this.manualGroup.cluster[n.key] || "")
+      : (this.manualGroup.yunmu[n.key] || "");
+    const menu = document.createElement("div");
+    menu.id = "p2-grpmenu";
+    menu.style.cssText = "position:fixed;z-index:60;background:#fffdf6;border:1px solid #d8d2c4;" +
+      "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
+      "line-height:1.7;max-width:min(520px,90vw);max-height:60vh;overflow:auto";
+    menu.innerHTML =
+      '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) + "」改组" +
+      ' <button id="p2-grp-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
+      '只改这个字（同字形节点一并）：<select id="p2-grp-sel" style="min-width:200px">' +
+      '<option value="">（恢复自动分组）</option>' +
+      opts.map(o => '<option value="' + esc(o.v) + '"' + (cur === o.v ? " selected" : "") +
+        ">" + esc(o.label) + "</option>").join("") +
+      "</select>" +
+      '<div class="btn-row" style="margin-top:8px"><button id="p2-grp-ok" class="btn-primary">确认修改</button>' +
+      '<button id="p2-grp-rst">恢复默认</button><button id="p2-grp-cancel">取消</button></div>';
+    document.body.appendChild(menu);
+    menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
+      window.innerWidth - (menu.offsetWidth + 24))) + "px";
+    menu.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
+      window.innerHeight - (menu.offsetHeight + 24))) + "px";
+    const apply = (v) => {
+      const targets = this.nodesOfChar(n.ch);
+      targets.forEach(x => {
+        delete this.manualGroup.cluster[x.key];
+        delete this.manualGroup.yunmu[x.key];
+        if (v){
+          if (this.colorMode === "cluster") this.manualGroup.cluster[x.key] = v;
+          else this.manualGroup.yunmu[x.key] = v;
+        }
+      });
+      this.applyColors();
+      this.updateStatLegend();
+      this.wake();
+      toast(v ? "已把「" + n.ch + "」及同字形（" + targets.length + " 个节点）改到所选组"
+              : "已恢复「" + n.ch + "」的自动分组");
+    };
+    menu.querySelector("#p2-grp-close").onclick = () => menu.remove();
+    menu.querySelector("#p2-grp-cancel").onclick = () => menu.remove();
+    menu.querySelector("#p2-grp-ok").onclick = () => {
+      apply(menu.querySelector("#p2-grp-sel").value);
+      menu.remove();
+    };
+    menu.querySelector("#p2-grp-rst").onclick = () => {
+      apply("");
+      menu.remove();
+    };
+  },
+
+  /* 一键恢复默认读音（针对字）：页1 来源清空多音选择；粘贴来源逐字取第一候选 */
+  resetAllReadings(){
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
+      P1.state.polyChoices = {};
+      P1.recompute();
+      this.buildFromSegs(P1.exportSegs(), P1.exportSegsMeta());
+      this.src = "p1";
+      toast("已一键恢复默认读音（页1 多音字选择已清空）");
+    } else {
+      let n = 0;
+      (this.segsData || []).forEach(seg => seg.forEach(it => {
+        const j = (typeof P1 !== "undefined") ? P1.judgeChar(it.ch) : { candidates: [] };
+        const c0 = (j.candidates || [])[0];
+        if (c0 && P1.judgeMap){ it.val = this.sToMark(c0.s); n++; }
+      }));
+      if (!n){ toast("无法恢复（判定表不可用或没有粘贴数据）"); return; }
+      this.buildFromSegs(this.segsData, this.segsMeta);
+      const ta = document.getElementById("p2-paste");
+      if (ta) ta.value = this.segsData.map(seg =>
+        seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join("")).join("\n");
+      toast("已一键恢复默认读音");
     }
   },
 
@@ -1490,7 +1580,7 @@ registerPage({
       '　高 <input type="number" id="p2-h" min="240" max="1400" step="20" value="800" style="width:76px">' +
       "</span>" +
       '<button id="p2-size">应用尺寸</button>' +
-      '<span class="mount-note" style="margin:0">拖字微调 · 滚轮缩放 · 拖空白平移 · 单击字=选字改组 · 双击字=看所在韵段 · 右击字=改读音</span>' +
+      '<span class="mount-note" style="margin:0">拖字微调 · 滚轮缩放 · 拖空白平移 · 单击字=改组 · 双击字=看所在韵段 · 右击字=改读音</span>' +
       "</div>" +
       '<div class="graph-wrap"><canvas id="p2-canvas"></canvas></div>' +
       '<div class="btn-row">' +
@@ -1499,13 +1589,9 @@ registerPage({
       '<span class="mount-note" style="margin:0">关联数据「节点分组」按割点依次分割（参数行可设组数 2–30）</span>' +
       "</div>" +
       '<div class="opt-row" style="margin-top:4px">' +
-      '<span>单字改色：</span>' +
-      '<input type="text" id="p2-mc-ch" placeholder="字" style="width:64px">' +
-      '<span>改成</span>' +
-      '<select id="p2-mc-color" style="min-width:150px"></select>' +
-      '<button id="p2-mc-set">确认修改</button>' +
-      '<button id="p2-mc-clear">恢复默认</button>' +
-      '<span class="mount-note" style="margin:0">颜色取自当前图例（组色），按字面匹配（同字异音分字时一并改）；清除后恢复自动着色</span>' +
+      '<button id="p2-reset-read">一键恢复默认（读音）</button>' +
+      '<button id="p2-reset-grp">一键恢复默认（分组）</button>' +
+      '<span class="mount-note" style="margin:0">针对「字」：清掉所有改过的读音 / 改组（单击字可单独改组）</span>' +
       "</div>" +
       '<div class="stats-line" id="p2-stat"></div>' +
       '<div class="stats-line" id="p2-legend"></div>';
@@ -1693,51 +1779,15 @@ registerPage({
       P2Graph.exportPNG());
     panel.querySelector("#p2-exdata").addEventListener("click", () =>
       P2Graph.exportData());
-    /* 单字改色（v0.8）= 改组：点击图中字或手动输入（繁简都认），
-       按字面找到图中该字全部节点挪到所选组，着色与导出都按改后的分组 */
-    const mcCh = () => {
-      const raw = (document.getElementById("p2-mc-ch").value || "").trim();
-      const m = raw.match(/[\u3400-\u9fff\uf900-\ufaff]/);
-      return m ? m[0] : "";
-    };
-    panel.querySelector("#p2-mc-set").addEventListener("click", () => {
-      const ch = mcCh();
-      if (!ch){ toast("请输入要改色的字（或在图中单击该字）"); return; }
-      const sel = document.getElementById("p2-mc-color");
-      const v = sel ? sel.value : "";
-      const targets = P2Graph.nodesOfChar(ch);
-      if (!targets.length){ toast("图中没有「" + ch + "」及其繁简/异体字形"); return; }
-      if (P2Graph.colorMode === "cluster"){
-        if (!v){ toast("请先在「着色」下拉里选「按聚类着色」"); return; }
-        targets.forEach(n => {
-          if (n.key === v) delete P2Graph.manualGroup.cluster[n.key];
-          else P2Graph.manualGroup.cluster[n.key] = v;   // v=目标组参照字
-        });
-      } else if (P2Graph.colorMode === "yunmugroup"){
-        if (!v){ toast("请先在「着色」下拉里选「按切韵韵母组着色」并分组"); return; }
-        targets.forEach(n => { P2Graph.manualGroup.yunmu[n.key] = v; });   // v=组名
-      } else {
-        toast("不着色模式下没有组可改；请先选择按聚类或按切韵韵母组着色");
-        return;
-      }
+    /* 单字改组改为画布左键弹窗（showGroupMenu）；此处只留两个总体恢复按钮 */
+    panel.querySelector("#p2-reset-read").addEventListener("click", () => P2Graph.resetAllReadings());
+    panel.querySelector("#p2-reset-grp").addEventListener("click", () => {
+      P2Graph.manualGroup.cluster = {};
+      P2Graph.manualGroup.yunmu = {};
       P2Graph.applyColors();
       P2Graph.updateStatLegend();
       P2Graph.wake();
-      toast("已把「" + ch + "」及同字形（" + targets.length + " 个节点）挪到所选组（导出同此）");
-    });
-    panel.querySelector("#p2-mc-clear").addEventListener("click", () => {
-      const ch = mcCh();
-      if (!ch){ toast("请输入要清除的字（或在图中单击该字）"); return; }
-      const targets = P2Graph.nodesOfChar(ch);
-      if (!targets.length){ toast("图中没有「" + ch + "」及其繁简/异体字形"); return; }
-      targets.forEach(n => {
-        delete P2Graph.manualGroup.cluster[n.key];
-        delete P2Graph.manualGroup.yunmu[n.key];
-      });
-      P2Graph.applyColors();
-      P2Graph.updateStatLegend();
-      P2Graph.wake();
-      toast("已恢复「" + ch + "」（" + targets.length + " 个节点）为自动分组");
+      toast("已一键恢复默认分组（字级改组已全部清除）");
     });
     panel.querySelector("#p2-k").addEventListener("change", ev => {
       P2Graph.k = Math.min(30, Math.max(2, parseInt(ev.target.value, 10) || 5));

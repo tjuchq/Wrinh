@@ -181,7 +181,15 @@ input[type="number"]{font-size:16px}
 .p3-mt tbody th[data-g]{cursor:grab}
 .p3-mt td.p3-edge{border-left:2px solid #3f3a32}
 .p3-mt td.p3-diagtop{border-top:2px solid #3f3a32}
+#boot-screen{position:fixed;inset:0;z-index:100;background:rgba(247,244,236,.96);display:flex;align-items:center;justify-content:center}
+.boot-panel{background:#fffdf6;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:26px 34px;max-width:560px;width:calc(100vw - 60px)}
+.boot-panel h3{margin:0 0 10px;font-size:20px;font-family:var(--serif)}
+.boot-panel #boot-status{line-height:1.9;font-size:15px}
+.p3-catbtn{display:block;width:100%;text-align:left;margin:2px 0;padding:4px 8px;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#fffdf6;font-size:15px}
+.p3-catbtn:hover{border-color:var(--accent);color:var(--accent)}
+.p3-catlist{margin:2px 0 4px 14px}
 .p3-gpick{margin:3px 4px 0 0;padding:4px 10px;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#fffdf6;font-size:15px}
+.p3-gpick.on{border-color:#c8a02e;background:#fdf3d8;font-weight:600}
 .p3-gpick:hover{border-color:var(--accent);color:var(--accent)}
 
 /* 页3 · 韵段明细（多音字改读音） */

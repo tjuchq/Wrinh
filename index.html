@@ -14,20 +14,26 @@
   <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">连接中…</span></div>
 </header>
 
-<div id="file-banner" class="banner hidden">
-  检测到是直接双击打开的（file:// 方式）：浏览器安全策略不允许页面读取本地 CSV，
-  数据无法加载、热更新不可用。请关闭本页，改用双击网站目录下的
-  <b>启动网站.bat</b> 启动。
-</div>
-
 <div class="banner">
   本站仅为爱好者用 CodeBuddy 与 Qoder 制作的辅助工具，对结果的严谨性不负任何责任——请尽可能不要用于学术研究，输出结果请勿用于论文发表。
+</div>
+
+<div id="boot-screen">
+  <div class="boot-panel">
+    <h3>古汉语押韵分析平台 <span class="tag tag-plan">使用前请先更新数据</span></h3>
+    <div id="boot-status" class="mount-note">正在检查数据…</div>
+    <div class="btn-row" style="margin-top:12px">
+      <button id="boot-update" class="btn-primary">更新数据</button>
+      <button id="boot-enter">进入网站</button>
+    </div>
+  </div>
 </div>
 
 <main id="main"></main>
 
 <footer>
-  数据层目录：<code>data/</code>（在 Excel 里改 CSV 保存后约 1 秒自动刷新）<br>
+  数据层目录：<code>data/</code>（直接双击 <code>index.html</code> 打开即可用；启动时先在本页「更新数据」。
+  改过 CSV 后请运行 <code>python tools/build_data_bundle.py</code> 重建离线快照，再刷新本页）<br>
   致谢：中古音韵地位与异体字转换数据由 <b>untPhesoca</b> 提供，上古音韵地位采用
   <b>Nulll</b> 的 PBOC 体系，韵脚提取逻辑与离合指数计算方法参考了 <b>msoeg</b> 的表格。<br>
   预设拟音：
@@ -65,6 +71,8 @@
      js/pages/p6.js      页6 · 押韵助手（预留）
      js/core/app.js      应用外壳：路由 / 配置 / 连接状态 / 启动
      ============================================================ -->
+<!-- 离线数据快照：双击 index.html 打开时使用；改过 CSV 后运行 tools/build_data_bundle.py 重建 -->
+<script src="data/data-bundle.js" charset="utf-8"></script>
 <script src="js/core/utils.js" charset="utf-8"></script>
 <script src="js/core/datahub.js" charset="utf-8"></script>
 <script src="js/pages/p1.js" charset="utf-8"></script>

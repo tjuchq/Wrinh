@@ -48,7 +48,7 @@ function esc(s){
 function humanFetchError(err){
   const s = String(err || "");
   if (s.indexOf("Failed to fetch") >= 0 || s.indexOf("NetworkError") >= 0)
-    return "无法连接数据源 —— 请用 启动网站.bat 启动后访问";
+    return "无法读取数据文件 —— 请确认 data/data-bundle.js 已生成（python tools/build_data_bundle.py），或用 python server.py 起本地服务";
   return s;
 }
 

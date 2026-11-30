@@ -13,6 +13,30 @@ const DataHub = {
   url(name){ return "data/" + encodeURIComponent(name); },
 
   async load(name){
+    /* 内置快照（data/data-bundle.js）：双击 index.html 打开（file://）或 fetch 失败时使用 */
+    const bundleText = (window.__P3_DATA__ &&
+      Object.prototype.hasOwnProperty.call(window.__P3_DATA__, name))
+      ? window.__P3_DATA__[name] : null;
+    const useBundle = () => {
+      if (bundleText == null) return false;
+      try{
+        const rows = parseCSV(bundleText);
+        this.store[name] = { rows, objects: toObjects(rows),
+                             updatedAt: new Date(), error: null, cached: true };
+        return true;
+      }catch(e){
+        this.store[name] = { rows: [], objects: [], updatedAt: null,
+                             error: "内置数据解析失败：" + e.message };
+        return true;
+      }
+    };
+    if (location.protocol === "file:"){
+      if (useBundle()){ this.notify(name); return this.store[name]; }
+      this.store[name] = { rows: [], objects: [], updatedAt: null,
+                           error: "file:// 打开且未找到内置数据快照（data/data-bundle.js）" };
+      this.notify(name);
+      return this.store[name];
+    }
     try{
       const res = await fetch(this.url(name), { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -20,8 +44,10 @@ const DataHub = {
       this.store[name] = { rows, objects: toObjects(rows),
                            updatedAt: new Date(), error: null };
     }catch(e){
-      this.store[name] = { rows: [], objects: [], updatedAt: null,
-                           error: humanFetchError(e) };
+      if (!useBundle()){
+        this.store[name] = { rows: [], objects: [], updatedAt: null,
+                             error: humanFetchError(e) };
+      }
     }
     this.notify(name);
     return this.store[name];

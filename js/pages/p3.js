@@ -151,7 +151,7 @@ const P3 = {
      注意：判定表同时收了简体形（少数简体字另有一条罕用读音，如「圣」→魂韻），
      故简体字优先取其繁体形的读音，本字读音保留在后面（供改音菜单切换）。 */
   lookupCands(ch){
-    if (!this.charMap) this.buildCharMap();
+    if (!this.charMap || !Object.keys(this.charMap).length) this.buildCharMap();
     const own = this.charMap[ch];
     let s2t = [];
     if (typeof P1 !== "undefined"){
@@ -521,14 +521,28 @@ const P3 = {
     menu.style.cssText = "position:fixed;z-index:60;background:#fffdf6;border:1px solid #d8d2c4;" +
       "border-radius:8px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
       "line-height:1.7;max-width:min(520px,90vw);max-height:60vh;overflow:auto";
+    /* 双层：先按摄归类，点摄展开再点组（Windows 右键式） */
+    const cats = [];
+    this.groups.forEach(g => {
+      const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+      const cname = info.she || "其他";
+      let box = cats.find(x => x.name === cname);
+      if (!box){ box = { name: cname, list: [] }; cats.push(box); }
+      box.list.push(g.name);
+    });
+    cats.sort((a, b) => p3idx(P3_SHE_ORDER, a.name) - p3idx(P3_SHE_ORDER, b.name));
+    const defName = gname ? gname.name : "未分组";
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」（韵母 " + esc(y) + "）改组" +
       ' <button id="p3-pop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
-      '只改这一个字：<select id="p3-gsel" style="min-width:200px">' +
-      '<option value="">（按韵母默认：' + esc(gname ? gname.name : "未分组") + "）</option>" +
-      this.groups.map(g => '<option value="' + esc(g.name) + '"' +
-        (cur === g.name ? " selected" : "") + ">" + esc(g.name) + "</option>").join("") +
-      "</select>" +
+      '<div class="mount-note" style="margin:0 0 6px">先点摄 → 再点组；当前：' +
+      esc(cur || "按韵母默认（" + defName + "）") + "</div>" +
+      cats.map((c, ci) =>
+        '<div class="p3-cat">' +
+        '<button class="p3-catbtn" data-ci="' + ci + '">▸ ' + esc(c.name) + "</button>" +
+        '<div class="p3-catlist" data-ci="' + ci + '" style="display:none">' +
+        c.list.map(n => '<button class="p3-gpick" data-g="' + esc(n) + '">' + esc(n) + "</button>").join("") +
+        "</div></div>").join("") +
       '<div class="btn-row" style="margin-top:8px"><button id="p3-gok" class="btn-primary">确定修改</button>' +
       '<button id="p3-grst">恢复默认</button><button id="p3-gcancel">取消</button></div>' +
       '<div class="mount-note" style="margin-top:4px">仅改本字在统计中的归属；同一韵母的其他字不变。</div>';
@@ -537,10 +551,31 @@ const P3 = {
       window.innerWidth - (menu.offsetWidth + 24))) + "px";
     menu.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
       window.innerHeight - (menu.offsetHeight + 24))) + "px";
+    let picked = cur;
+    menu.querySelectorAll(".p3-catbtn").forEach(b =>
+      b.onclick = () => {
+        const ci = b.dataset.ci;
+        const list = menu.querySelector('.p3-catlist[data-ci="' + ci + '"]');
+        const open = list.style.display !== "none";
+        menu.querySelectorAll(".p3-catlist").forEach(x => { x.style.display = "none"; });
+        menu.querySelectorAll(".p3-catbtn").forEach(x => { x.textContent = x.textContent.replace("▾", "▸"); });
+        if (!open){
+          list.style.display = "";
+          b.textContent = b.textContent.replace("▸", "▾");
+        }
+      });
+    menu.querySelectorAll(".p3-gpick").forEach(b => {
+      if (b.dataset.g === cur) b.classList.add("on");
+      b.onclick = () => {
+        menu.querySelectorAll(".p3-gpick").forEach(x => x.classList.remove("on"));
+        b.classList.add("on");
+        picked = b.dataset.g;
+      };
+    });
     menu.querySelector("#p3-pop-close").onclick = () => menu.remove();
     menu.querySelector("#p3-gcancel").onclick = () => menu.remove();
     menu.querySelector("#p3-gok").onclick = () => {
-      const v = menu.querySelector("#p3-gsel").value;
+      const v = picked;
       if (v) this.charGrp[ch] = v;
       else delete this.charGrp[ch];
       menu.remove();
@@ -1192,7 +1227,7 @@ registerPage({
     "1. 提供两种方法：① <b>传统法</b>（朱晓农《北宋中原韵辙考》）；② <b>msoeg 法</b>（参见其知乎文章），均不进行卡方检验。<br>" +
     "2. 表格阶梯形双曲线左下＝各韵自押/相押韵次，右上＝各韵之间的离合指数；着色：I&lt;50 红、50–90 渐变、I&gt;90 蓝。<br>" +
     "3. 下方拖拽面板把韵母并成韵组，每组即矩阵的一列，组内视为押韵。",
-  deps: [],
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv"],
 
   mount(el){
     el.innerHTML = "";
@@ -1222,7 +1257,11 @@ registerPage({
     segp.className = "panel";
     segp.innerHTML =
       '<summary>二、韵段明细 <span class="tag tag-plan">多音字点字改读音，页1/页2/页3 同步</span></summary>' +
-      '<div id="p3-seglist"></div>';
+      '<div id="p3-seglist"></div>' +
+      '<div class="btn-row" style="margin-top:8px">' +
+      '<button id="p3-reset-read">一键恢复默认（读音）</button>' +
+      '<button id="p3-reset-grp">一键恢复默认（分组）</button>' +
+      "</div>";
     el.appendChild(segp);
 
     const calc = document.createElement("div");
@@ -1262,8 +1301,6 @@ registerPage({
       "</div>" +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
-      '<button id="p3-reset-read">一键恢复默认（读音）</button>' +
-      '<button id="p3-reset-grp">一键恢复默认（分组）</button>' +
       "</div>";
     el.appendChild(calc);
 
@@ -1331,8 +1368,8 @@ registerPage({
     out.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
     out.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
     out.querySelector("#p3-expimg").addEventListener("click", () => P3.exportPNG());
-    calc.querySelector("#p3-reset-read").addEventListener("click", () => P3.resetAllReadings());
-    calc.querySelector("#p3-reset-grp").addEventListener("click", () => P3.resetAllGroups());
+    segp.querySelector("#p3-reset-read").addEventListener("click", () => P3.resetAllReadings());
+    segp.querySelector("#p3-reset-grp").addEventListener("click", () => P3.resetAllGroups());
 
     grp.querySelector("#p3-g-add").addEventListener("click", () => P3.addGroup());
     grp.querySelector("#p3-g-del").addEventListener("click", () => P3.delLastGroup());

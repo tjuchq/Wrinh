@@ -16,7 +16,13 @@
 
 const P6 = {
 
-  ERAS: ["切韵", "盛唐", "韵图", "北宋", "金蒙", "中原", "上古", "战汉", "东汉", "魏晋", "东晋", "明清"],
+  /* 拟音时代分四组：超切（切韵前五个）/ 中古（切韵~金蒙）/ 近古 / 方言（后两组暂不展开） */
+  ERA_GROUPS: [
+    { name: "超切", eras: ["上古", "战汉", "东汉", "魏晋", "东晋"] },
+    { name: "中古", eras: ["切韵", "盛唐", "韵图", "北宋", "金蒙"] },
+    { name: "近古", eras: [] },
+    { name: "方言", eras: [] }
+  ],
 
   state: {
     query: "",
@@ -169,9 +175,15 @@ const P6 = {
     const out = document.getElementById("p6-out");
     if (!out) return;
     const r = this.state.rows;
-    const eraOpts = this.ERAS.map(e =>
-      '<option value="' + esc(e) + '"' + (this.state.era === e ? " selected" : "") + ">" +
-      esc(e) + (e === "切韵" ? "" : "（拟音未录入）") + "</option>").join("");
+    const curGroup = this.ERA_GROUPS.find(g => g.eras.includes(this.state.era)) || this.ERA_GROUPS[1];
+    const groupOpts = this.ERA_GROUPS.map(g =>
+      '<option value="' + esc(g.name) + '"' + (g.name === curGroup.name ? " selected" : "") + ">" +
+      esc(g.name) + "</option>").join("");
+    const eraOpts = curGroup.eras.length
+      ? curGroup.eras.map(e => '<option value="' + esc(e) + '"' +
+          (this.state.era === e ? " selected" : "") + ">" + esc(e) +
+          (e === "切韵" ? "" : "（拟音未录入）") + "</option>").join("")
+      : '<option value="">（暂未展开）</option>';
     let readOpts = "";
     if (r && r.readings.length > 1){
       readOpts = '<label>基准读音：<select id="p6-base">' +
@@ -187,7 +199,8 @@ const P6 = {
     let ctrl = '<div class="stats-line">拟音与「邻韵默认表」尚未录入/设置，本页为接口雏形：同韵可算，邻韵占位，自选习惯可用。</div>' +
       '<div class="opt-row" style="flex-wrap:wrap;gap:10px">' +
       '<label>韵脚：<input id="p6-ch" type="text" maxlength="4" style="width:70px;text-align:center" value="' + esc(this.state.query) + '"></label>' +
-      '<label>拟音时代：<select id="p6-era">' + eraOpts + "</select></label>" +
+      '<label>时代大类：<select id="p6-eragroup">' + groupOpts + "</select></label>" +
+      '<label>拟音时代：<select id="p6-era"' + (curGroup.eras.length ? "" : " disabled") + ">" + eraOpts + "</select></label>" +
       readOpts +
       '<button id="p6-run" class="btn-primary">计算</button>' +
       '<button id="p6-txt">导出 TXT</button>' +
@@ -243,6 +256,13 @@ const P6 = {
     ch.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
     const era = document.getElementById("p6-era");
     era.addEventListener("change", () => { P6.state.era = era.value; P6.state.rows = null; P6.render(el); });
+    const eg = document.getElementById("p6-eragroup");
+    eg.addEventListener("change", () => {
+      const g = P6.ERA_GROUPS.find(x => x.name === eg.value);
+      P6.state.era = g && g.eras.length ? g.eras[0] : "";
+      P6.state.rows = null;
+      P6.render(el);
+    });
     const bs = document.getElementById("p6-base");
     if (bs) bs.addEventListener("change", () => {
       P6.state.baseIdx = parseInt(bs.value, 10) || 0;
