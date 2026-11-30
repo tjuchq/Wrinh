@@ -39,6 +39,9 @@ const P3_YUNMU2SHE = {
   曾: "蒸登", 流: "尤侯幽", 深: "侵", 咸: "覃談鹽添咸銜嚴凡",
 };
 
+/* 多等韵名单（与页2 NORM_YM_DENG 同）：只有 東/庚/麻/歌 的韵母带切韵等 */
+const P3_NORM_YM_DENG = { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" };
+
 const P3 = {
   method: "trad",        // trad | msoeg
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
@@ -65,7 +68,7 @@ const P3 = {
       title: "段" + (i + 1),
       items: items.map(it => ({
         ch: it.ch,
-        ym: it.ym || this.ymFromMark(it.val),
+        ym: it.ym ? this.normYm(it.ym) : this.ymFromMark(it.val),
         mark: it.val || ""
       }))
     }));
@@ -87,7 +90,7 @@ const P3 = {
       while ((m = re.exec(line))){
         const ch = m[1], mark = (m[2] || "").trim();
         let ym = "";
-        if (mark.length >= 2) ym = mark.slice(0, -1);          // 韻+等+聲 → 韻+等
+        if (mark.length >= 2) ym = this.normYm(mark.slice(0, -1));   // 韻+等+聲 → 韻+等（归一）
         else ym = this.lookupYm(ch);
         items.push({ ch, ym, mark });
       }
@@ -99,6 +102,13 @@ const P3 = {
     this.src = "text";
     this.afterData();
     return true;
+  },
+
+  /* 韵母归一（与页2 同口径）：只有 東/庚/麻/歌 多等韵带切韵等，其余只按韵目 */
+  normYm(ym){
+    if (!ym) return "";
+    const allow = P3_NORM_YM_DENG[ym[0]];
+    return allow ? ym : ym[0];
   },
 
   lookupYm(ch){
@@ -125,7 +135,7 @@ const P3 = {
         const yun = (o["韻"] || "").trim();
         const deng = (o["等"] || "").trim();
         if (!yun) return;
-        map[ch] = { ym: yun + deng, yun, deng,
+        map[ch] = { ym: this.normYm(yun + deng), yun, deng,
                     she: (o["攝"] || "").trim(),
                     pan: (o["判定值"] || "").trim() };
       });
@@ -265,7 +275,7 @@ const P3 = {
         const yun = (o["韻"] || "").trim();
         const deng = (o["等"] || "").trim();
         if (!yun) return;
-        const ym = yun + deng;
+        const ym = this.normYm(yun + deng);
         if (info[ym]) return;
         const no = parseInt(o["小韻號"], 10);
         info[ym] = { yun, deng, she: (o["攝"] || "").trim(),
@@ -514,7 +524,7 @@ const P3 = {
     let html = '<div class="stats-line">韵段 ' + st.segCount + " 段 · " + mName +
       " · 统计单位：" + uName +
       " · 行=" + (tri ? "韵部" : "韵母") + " · 列=韵部（组）" +
-      (tri ? "　左下＝自押/相押韵次，右上＝离合指数" : "") +
+      (tri ? "　左下蓝底＝自押/相押韵次，右上红底＝离合指数（斜线为界）" : "") +
       (this.method === "msoeg" ? "　Z＝每字字次平方和（Excel 口径）" : "") +
       "　<span class=\"jch\"><span class=\"jchar\" style=\"color:#c0392b\">■</span>I&lt;50 红</span>" +
       "<span class=\"jch\"><span class=\"jchar\" style=\"color:#c8a02e\">■</span>50–90 渐变</span>" +
@@ -530,12 +540,16 @@ const P3 = {
       r.cells.forEach((cell, ci) => {
         let cls = "p3-cell", style = "", text;
         if (tri && ci > ri){
-          /* 右上三角：离合指数 */
+          /* 右上三角：整片红底＝指数区；只有 50–90 渐变、>90 蓝 */
           cls += " p3-i";
           text = cell.O ? cell.I.toFixed(1) : "—";
-          style = cell.O ? this.colorOf(cell.I) : "color:var(--muted)";
+          style = cell.O ? this.colorOf(cell.I) : "background:#fbecec;color:var(--muted)";
+        } else if (tri && ci === ri){
+          /* 对角：自押韵次，斜线分界（左下蓝 / 右上红） */
+          cls += " p3-n p3-diag";
+          text = cell.value || "";
         } else if (tri){
-          /* 左下三角与对角：自押/相押韵次 */
+          /* 左下三角：韵次，蓝底 */
           cls += " p3-n";
           text = cell.value || "";
         } else {

@@ -76,8 +76,8 @@ console.log("== 载入数据表 ==");
 console.log("   中古韵字判定表.csv → " + loadCsv("中古韵字判定表.csv") + " 行");
 console.log("   中古音韵地位表.csv → " + loadCsv("中古音韵地位表.csv") + " 行");
 P3.buildYmIndex();
-/* 韵母＝韻+等：全表 58 个韵部，東/庚/麻/歌 多等再拆 → 64 个韵母 */
-check("韵母索引可用（58 韵部+多等拆分为 64）", P3.ymOrder.length === 64, "共 " + P3.ymOrder.length);
+/* 韵母＝韻+等，归一同页2：仅 東/庚/麻/歌 带切韵等（麻另有三等 麻四，共 63 个） */
+check("韵母索引可用（归一同页2：共 63）", P3.ymOrder.length === 63, "共 " + P3.ymOrder.length);
 
 console.log("\n== 人工算例 · 韵次口径 ==");
 /* 段1: 東東 (z東=2, 自押1)

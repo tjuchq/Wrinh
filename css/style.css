@@ -176,6 +176,9 @@ input[type="number"]{font-size:16px}
 .p3-mt tbody th{background:#f1ede3;text-align:right;font-weight:600}
 .p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
 .p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
+/* 阶梯形双曲线：左下蓝底＝韵次，右上红底＝指数，对角斜线分界 */
+.p3-mt td.p3-n{background:#e6edfc}
+.p3-mt td.p3-diag{background:linear-gradient(to top right,#e6edfc 0 49.4%,#c2cee8 49.4% 50.6%,#fbecec 50.6% 100%)}
 
 /* 页3 · 韵段明细（多音字改读音） */
 .p3-seg-line{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;padding:5px 0;border-bottom:1px dashed var(--line)}
