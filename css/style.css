@@ -181,6 +181,8 @@ input[type="number"]{font-size:16px}
 .p3-mt tbody th[data-g]{cursor:grab;user-select:none}
 .p3-mt tbody th.p3-dragging{opacity:.55;background:#e8e2d2 !important}
 .p3-ch.p3-hl{background:#ffe3e3;border-color:#e0a3a3}
+/* 页5：每个字的读音块之间用黑实线分隔 */
+#p5-result tr.p5-char-end td{border-bottom:2px solid #3f3a32}
 .p3-mt td.p3-edge{border-left:2px solid #3f3a32}
 .p3-mt td.p3-diagtop{border-top:2px solid #3f3a32}
 #boot-screen{position:fixed;inset:0;z-index:100;background:rgba(247,244,236,.96);display:flex;align-items:center;justify-content:center}

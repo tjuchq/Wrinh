@@ -322,8 +322,9 @@ const P5 = {
           html += "<tr><td>" + esc(c.ch) + '</td><td colspan="3" class="ds-err">' + esc(c.note) + "</td></tr>";
           return;
         }
-        c.hits.forEach(o => {
-          html += "<tr><td>" + esc(c.ch) + "</td><td>" + esc(this.ymOf(o)) +
+        c.hits.forEach((o, i) => {
+          const end = i === c.hits.length - 1 ? ' class="p5-char-end"' : "";
+          html += "<tr" + end + "><td>" + esc(c.ch) + "</td><td>" + esc(this.ymOf(o)) +
             "</td><td>" + esc(o["中古拟音"] || "") + "</td><td>" + esc(o["上古拟音"] || "") + "</tr>";
         });
       });
@@ -339,11 +340,16 @@ const P5 = {
         return;
       }
       c.hits.forEach((o, i) => {
-        html += "<tr>" + (i === 0 && c.note ? ' class="row-mixed"' : "") + "<td>" + esc(c.ch) + "</td>" +
+        const last = i === c.hits.length - 1;
+        const singleWithNote = last && c.note && c.hits.length === 1;
+        const cls = [];
+        if (i === 0 && c.note) cls.push("row-mixed");
+        if (last && !singleWithNote) cls.push("p5-char-end");
+        html += "<tr" + (cls.length ? ' class="' + cls.join(" ") + '"' : "") + "><td>" + esc(c.ch) + "</td>" +
           cols.map(k => "<td>" + esc(this.colVal(o, k)) + "</td>").join("") + "</tr>";
         if (i === 0 && c.note)
-          html += '<tr class="row-mixed"><td colspan="' + (cols.length + 1) + '">↳ ' +
-            esc(c.ch) + "：" + esc(c.note) + "</td></tr>";
+          html += '<tr class="row-mixed' + (singleWithNote ? " p5-char-end" : "") + '"><td colspan="' +
+            (cols.length + 1) + '">↳ ' + esc(c.ch) + "：" + esc(c.note) + "</td></tr>";
       });
     });
     return html + "</tbody></table>";
