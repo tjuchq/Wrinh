@@ -159,7 +159,9 @@ const P3 = {
       host.innerHTML = '<div class="mount-note">尚未取数：从页1取结果，或载入示例/粘贴韵段。</div>';
       return;
     }
-    host.innerHTML = this.segs.map((s, si) =>
+    host.innerHTML =
+      '<div class="mount-note" style="margin:0 0 6px">点任意字：金色边框＝多音字，可改读音（页1/页2/页3 同步）；其余字点开显示读音。</div>' +
+      this.segs.map((s, si) =>
       '<div class="p3-seg-line"><span class="p3-segno">' + (si + 1) + "</span>" +
       s.items.map(it => {
         const poly = this.isPolyChar(it.ch);
