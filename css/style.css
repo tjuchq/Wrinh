@@ -176,8 +176,8 @@ input[type="number"]{font-size:16px}
 .p3-mt tbody th{background:#f1ede3;text-align:right;font-weight:600}
 .p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
 .p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
-/* 阶梯形双曲线：左下青底＝韵次，右上粉底＝指数，阶梯线分界 */
-.p3-mt td.p3-n{background:#e2f4f6}
+/* 阶梯形双曲线：左右以对角为轴对称同色；对角深蓝、横杠深红，阶梯线分界 */
+.p3-mt td.p3-diag{background:#1f4e8c;color:#fff;font-weight:600}
 .p3-mt td.p3-edge{border-left:2px solid #3f3a32}
 .p3-mt td.p3-diagtop{border-top:2px solid #3f3a32}
 

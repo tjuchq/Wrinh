@@ -108,7 +108,7 @@ if (st){
         /<td class="p3-cell p3-i[^"]*"[^>]*>55\.6<\/td>/.test(html),
         html.slice(0, 400));
   check("版式：左下格显示韵次 1",
-        /<td class="p3-cell p3-n">1<\/td>/.test(html));
+        /<td class="p3-cell p3-n"[^>]*>1<\/td>/.test(html));
 }
 
 console.log("\n== 人工算例 · 两种方法对照（同一数据） ==");
@@ -118,11 +118,10 @@ if (st){
   P3.compute();
   const mc = P3.stats.rows.find(x => x.name === "東")
     .cells[P3.stats.cols.findIndex(x => x.name === "江")];
-  /* Excel 原式：Z＝每字字次平方和 → Z東=Z江=3²=9；四项和=1+1+1=3
-     den = 9×9×3/((9+9)²−(9+9)) = 243/306 ≈ 0.7941；I = 1/den×100 ≈ 125.93 */
-  check("msoeg 法按 Excel 原式（Z=字次平方和）：I ≈ 125.93",
-        near(mc.I, 100 * 306 / 243, 1e-6), "I=" + mc.I);
-  check("msoeg 分母 ≈ 0.7941", near(mc.den, 243 / 306, 1e-9), "den=" + mc.den);
+  /* Excel 原式：Z=字次(SUM)、S=平方和(SUMSQ)、四项和=2L
+     den = M·N·four/((M+N)²−S_a−S_b) = 3·3·6/(36−9−9) = 3；I = 1/3×100 = 33.33 */
+  check("msoeg 法按 Excel 原式：I ≈ 33.33", near(mc.I, 100 / 3, 1e-6), "I=" + mc.I);
+  check("msoeg 分母 = 3", near(mc.den, 3, 1e-9), "den=" + mc.den);
   check("两法数值不相等（口径不同）", Math.abs(mc.I - tradI) > 1,
         "msoeg=" + mc.I.toFixed(2) + " / trad=" + tradI.toFixed(2));
   P3.method = "trad";
@@ -165,8 +164,8 @@ const ok = P3.fromText(text);
 check("示例能解析成韵段", ok && P3.segs.length > 10, "段数=" + P3.segs.length);
 const unparsed = P3.segs.reduce((n, s) => n + s.items.filter(it => !it.ym).length, 0);
 check("未查到韵母的字为 0（判定表全命中）", unparsed === 0, "未命中 " + unparsed + " 字");
-P3.presetSheGroups(false);
-check("按摄自动分组成功", P3.groups.length > 5, "组数=" + P3.groups.length);
+P3.presetSheDengGroups(false);
+check("按摄+等自动分组成功", P3.groups.length > 5, "组数=" + P3.groups.length);
 P3.compute();
 st = P3.stats;
 check("矩阵生成", !!st && st.rows.length === P3.groups.length);

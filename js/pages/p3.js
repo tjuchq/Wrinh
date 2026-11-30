@@ -29,24 +29,21 @@
  *   （对应朱晓农的分辙），每组即矩阵的一列（同时也是一行）。
  * ================================================================ */
 
-/* 16 摄 → 韵目（与页2 P2Graph.YUNMU2SHE 同源，用于「一键按摄分组」）
-   韵母 = 韻+等，取韻目首字匹配；照 p2 的 normYm 只有 東/庚/麻/歌 多等需要带等，
-   其余韻目按整串匹配即可，故此处沿用 p2 的 16 摄正典映射。 */
-const P3_YUNMU2SHE = {
-  通: "東冬鍾", 江: "江", 止: "支脂之微", 遇: "魚虞模",
-  蟹: "齊佳皆灰咍祭泰夬廢", 臻: "真臻文殷魂痕", 山: "元寒刪山先仙",
-  效: "蕭宵肴豪", 果: "歌", 假: "麻", 宕: "陽唐", 梗: "庚耕清青",
-  曾: "蒸登", 流: "尤侯幽", 深: "侵", 咸: "覃談鹽添咸銜嚴凡",
-};
-
 /* 多等韵名单（与页2 NORM_YM_DENG 同）：只有 東/庚/麻/歌 的韵母带切韵等 */
 const P3_NORM_YM_DENG = { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" };
+
+/* 固定顺序：摄 → 韵目 → 等（韵母池与矩阵行列都按它排，可再手动拖动组框调整） */
+const P3_SHE_ORDER = ["通","江","止","遇","蟹","臻","山","效","果","假","宕","梗","曾","流","深","咸"];
+const P3_YUN_ORDER = ["東","冬","鍾","江","支","脂","之","微","魚","虞","模","齊","佳","皆","灰","咍",
+  "祭","泰","夬","廢","真","臻","文","殷","元","魂","痕","寒","刪","山","先","仙","蕭","宵","肴","豪",
+  "歌","麻","陽","唐","庚","耕","清","青","蒸","登","尤","侯","幽","侵","覃","談","鹽","添","咸","銜","嚴","凡"];
+const p3idx = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? 99 : i; };
 
 const P3 = {
   method: "trad",        // trad | msoeg
   unit: "yunci",         // yunci（韵次：相邻相押）| yunzu（韵组：段内任意两韵脚）
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
-  gran: "deng",          // deng（韵+等）| zhuang（韵+等，莊/知/照再细分）| yun（韵目）
+  gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
   src: "",               // 数据来源：p1 | text
   segs: [],              // [{title, items:[{ch, ym}]}]
   groups: [],            // [{name, items:[韵母]}]
@@ -191,8 +188,8 @@ const P3 = {
   },
 
   sheOfYm(ym){
-    if (!this.ymOrder.length) this.buildYmIndex();
-    const info = this.ymInfo[ym];
+    if (!this.unitOrder.length) this.buildUnitIndex();
+    const info = this.unitInfo[ym] || this.ymInfo[ym];
     return info ? info.she : "";
   },
 
@@ -226,20 +223,13 @@ const P3 = {
     this.charMap = map;
   },
 
-  /* 单位口径：韵母单元名
-     deng  ：韵+等（页2 同口径，多等韵才带等）
-     zhuang：韵+等，且声母组为莊/知/照者再细分（可分出「庚莊」这类沈约式韵部）
-     yun   ：只按韵目 */
-  unitKey(yun, deng, zu){
+  /* 单位口径：韵母单元名＝韵+等（与页2 同口径，多等韵才带等） */
+  unitKey(yun, deng){
     if (!yun) return "";
-    if (this.gran === "yun") return yun;
-    const base = this.normYm(yun + deng);
-    if (this.gran === "zhuang" && zu && "莊知照".indexOf(zu) >= 0)
-      return base + "·" + zu;
-    return base;
+    return this.normYm(yun + deng);
   },
 
-  /* 单位索引（按当前粒度）：顺序照 小韻號 + 等序 */
+  /* 单位索引（固定顺序：摄→韵目→等） */
   buildUnitIndex(){
     const order = [], info = {}, seen = new Set();
     const d = DataHub.get("中古韵字判定表.csv");
@@ -261,8 +251,9 @@ const P3 = {
     }
     order.sort((a, b) => {
       const A = info[a], B = info[b];
-      if (A.no !== B.no) return A.no - B.no;
-      return A.dengOrder - B.dengOrder;
+      return (p3idx(P3_SHE_ORDER, A.she) - p3idx(P3_SHE_ORDER, B.she)) ||
+             (p3idx(P3_YUN_ORDER, A.yun) - p3idx(P3_YUN_ORDER, B.yun)) ||
+             ("一二三四".indexOf(A.deng) - "一二三四".indexOf(B.deng));
     });
     this.unitOrder = order;
     this.unitInfo = info;
@@ -418,19 +409,7 @@ const P3 = {
     this.ymInfo = info;
   },
 
-  /* 切换单位粒度：文本来源可按新粒度重算各字读音的韵母；页1 来源只有
-     已归一的韵母，改粒度对已有数据不生效（需重新取数） */
-  applyGran(){
-    if (this.src === "text"){
-      this.segs.forEach(s => s.items.forEach(it => {
-        if (it.yun) it.ym = this.unitKey(it.yun, it.deng, it.zu);
-      }));
-    }
-    this.unitOrder = [];
-    this.buildUnitIndex();
-    this.afterData();
-    if (this.stats) this.compute();
-  },
+  /* 切换单位粒度已取消（韵部粒度不开放）；改粒度入口一并删除 */
 
   afterData(){
     if (!this.ymOrder.length) this.buildYmIndex();
@@ -457,50 +436,26 @@ const P3 = {
     return used;
   },
 
-  /* 一键按韵分组：每个韵目（韻）一组 */
+  /* 一键按韵+等分组：每个韵母单元一组（麻二/麻三分开） */
   presetYunGroups(){
-    if (!this.ymOrder.length) this.buildYmIndex();
-    const used = this.usedYms(), byKey = {};
-    this.ymOrder.forEach(y => {
-      if (!used.has(y)) return;
-      const key = (this.ymInfo[y] || {}).yun || y[0];
-      (byKey[key] = byKey[key] || []).push(y);
-    });
-    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
-    this.renderPool();
-    this.renderMatrix();
-  },
-
-  /* 一键按摄分组：16 摄；mergeClose 时 江宕/止蟹/梗曾 合并 */
-  presetSheGroups(mergeClose){
-    if (!this.ymOrder.length) this.buildYmIndex();
+    if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
-    const mergeMap = mergeClose
-      ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
-    const byKey = {};
-    this.ymOrder.forEach(y => {
-      if (!used.has(y)) return;
-      let she = this.ymInfo[y] ? this.ymInfo[y].she : "";
-      if (!she) return;
-      if (mergeMap && mergeMap[she]) she = mergeMap[she];
-      (byKey[she] = byKey[she] || []).push(y);
-    });
-    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
+    this.groups = this.unitOrder.filter(y => used.has(y)).map(y => ({ name: y, items: [y] }));
     this.renderPool();
     this.renderMatrix();
   },
 
-  /* 一键按摄等分组：同一摄内按切韵等再分（组名＝摄+等）；mergeClose 同上合并 */
+  /* 一键按摄+等分组：同一摄内按切韵等再分（组名＝摄+等）；mergeClose 时 江宕/止蟹/梗曾 合并 */
   presetSheDengGroups(mergeClose){
-    if (!this.ymOrder.length) this.buildYmIndex();
+    if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
     const mergeMap = mergeClose
       ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
     const byKey = {};
-    this.ymOrder.forEach(y => {
+    this.unitOrder.forEach(y => {
       if (!used.has(y)) return;
-      const info = this.ymInfo[y];
-      if (!info || !info.she) return;
+      const info = this.unitInfo[y] || {};
+      if (!info.she) return;
       const she = (mergeMap && mergeMap[info.she]) || info.she;
       const key = she + (info.deng || "");
       (byKey[key] = byKey[key] || []).push(y);
@@ -522,6 +477,15 @@ const P3 = {
       const g = this.groups[parseInt(to, 10)];
       if (g) g.items.push(y);
     }
+    this.renderPool();
+    this.renderMatrix();
+  },
+
+  /* 拖动组框调整列/行顺序 */
+  moveGroup(from, to){
+    if (from === to || !this.groups[from] || !this.groups[to]) return;
+    const g = this.groups.splice(from, 1)[0];
+    this.groups.splice(to, 0, g);
     this.renderPool();
     this.renderMatrix();
   },
@@ -692,7 +656,7 @@ const P3 = {
       '<span class="chip" draggable="true" data-y="' + esc(y) +
       '" data-from="' + from + '">' + esc(y) + "</span>";
     host.innerHTML = this.groups.map((g, gi) =>
-      '<div class="gbox" data-g="' + gi + '">' +
+      '<div class="gbox" data-g="' + gi + '" draggable="true">' +
       '<div class="ghead"><input class="gname" data-gi="' + gi +
       '" value="' + esc(g.name) + '">' +
       '<button class="gdel" data-gi="' + gi + '" title="删除该组">✕</button></div>' +
@@ -718,8 +682,8 @@ const P3 = {
     let html = '<div class="stats-line">韵段 ' + st.segCount + " 段 · " + mName +
       " · 统计单位：" + uName +
       " · 行=" + (tri ? "韵部" : "韵母") + " · 列=韵部（组）" +
-      (tri ? "　左下青底＝自押/相押韵次，右上粉底＝离合指数（阶梯线为界）" : "") +
-      (this.method === "msoeg" ? "　Z＝每字字次平方和（Excel 口径）" : "") +
+      (tri ? "　左下＝韵次、右上＝指数（以对角为轴对称同色）；对角深蓝、横杠深红" : "") +
+      (this.method === "msoeg" ? "　msoeg：Z=字次、S=平方和（Excel 原式）" : "") +
       "　<span class=\"jch\"><span class=\"jchar\" style=\"color:#c0392b\">■</span>I&lt;50 红</span>" +
       "<span class=\"jch\"><span class=\"jchar\" style=\"color:#c8a02e\">■</span>50–90 渐变</span>" +
       "<span class=\"jch\"><span class=\"jchar\" style=\"color:#2f5fbf\">■</span>I&gt;90 蓝</span></div>";
@@ -734,18 +698,19 @@ const P3 = {
       r.cells.forEach((cell, ci) => {
         let cls = "p3-cell", style = "", text;
         if (tri && ci > ri){
-          /* 右上三角：整片粉底＝指数区；只有 50–90 渐变、>90 蓝 */
+          /* 右上三角：指数区。有数据按 50/90 三档；无互押＝深红横杠 */
           cls += " p3-i" + (ci === ri + 1 ? " p3-edge" : "");
-          text = cell.O ? cell.I.toFixed(1) : "—";
-          style = cell.O ? this.colorOf(cell.I) : "background:#fbecec;color:var(--muted)";
+          if (cell.O){ text = cell.I.toFixed(1); style = this.colorOf(cell.I); }
+          else { text = "—"; style = "background:#a93226;color:#fbe3de"; }
         } else if (tri && ci === ri){
-          /* 对角：自押韵次（阶梯线在此折行） */
-          cls += " p3-n p3-diag" + (ri > 0 ? " p3-diagtop" : "");
+          /* 对角：深蓝（阶梯线在此折行） */
+          cls += " p3-diag" + (ri > 0 ? " p3-diagtop" : "");
           text = cell.value || "";
         } else if (tri){
-          /* 左下三角：韵次，青底 */
+          /* 左下三角：与右上以对角为轴对称（同色底，显示韵次） */
           cls += " p3-n";
           text = cell.value || "";
+          style = cell.O ? this.colorOf(cell.I) : "background:#a93226";
         } else {
           text = cell.value || "";
           style = this.colorOf(cell.I);
@@ -869,12 +834,15 @@ const P3 = {
         const x = cellX(ci);
         let bg, text, fg = "#2c2a25";
         if (ci > ri){
-          bg = cell.O ? cssColor(cell.I) : "#fbecec";
+          bg = cell.O ? cssColor(cell.I) : "#a93226";
           text = cell.O ? cell.I.toFixed(1) : "—";
-          if (!cell.O) fg = "#b7a9a0";
+          if (!cell.O) fg = "#fbe3de";
+        } else if (ci === ri){
+          bg = "#1f4e8c"; text = cell.value || ""; fg = "#ffffff";
         } else {
-          bg = "#e2f4f6";
+          bg = cell.O ? cssColor(cell.I) : "#a93226";
           text = cell.value || "";
+          if (!cell.O) fg = "#fbe3de";
         }
         if (bg){ g.fillStyle = bg; g.fillRect(x, y, cellW, rowH); }
         g.fillStyle = fg; g.font = "18px serif";
@@ -961,23 +929,28 @@ registerPage({
     calc.innerHTML =
       "<h3>三、计算口径</h3>" +
       '<div class="opt-row">' +
-      "<span>方法：</span>" +
+      "<span>方法口径：</span>" +
       '<label><input type="radio" name="p3-method" value="trad" checked> 传统法（朱晓农）</label>' +
-      '<label><input type="radio" name="p3-method" value="msoeg"> msoeg 法（照 Excel 三段公式）</label>' +
+      '<label><input type="radio" name="p3-method" value="msoeg"> msoeg 法（按 Excel 公式）</label>' +
       "</div>" +
       '<div class="opt-row" style="margin-top:8px">' +
-      "<span>统计单位：</span>" +
-      '<label><input type="radio" name="p3-unit" value="yunci" checked> 相邻两韵脚相押</label>' +
-      '<label><input type="radio" name="p3-unit" value="yunzu"> 段内任意两韵脚</label>' +
+      "<span>统计口径：</span>" +
+      '<label><input type="radio" name="p3-unit" value="yunci" checked> 仅相邻两韵脚相押</label>' +
+      '<label><input type="radio" name="p3-unit" value="yunzu"> 段内任意两韵脚相押</label>' +
       "</div>" +
-      '<div class="opt-row" style="margin-top:8px">' +
-      "<span>韵部粒度：</span>" +
-      '<label><input type="radio" name="p3-gran" value="deng" checked> 韵+等</label>' +
-      '<label><input type="radio" name="p3-gran" value="zhuang"> 韵+等，莊/知/照细分（可分出「庚莊」）</label>' +
-      '<label><input type="radio" name="p3-gran" value="yun"> 只按韵目</label>' +
-      '<span class="mount-note" style="margin:0">改粒度会重算各字读音的韵母（页1 数据需重新取数）</span>' +
-      "</div>" +
+      '<div class="ds-head" style="margin-top:16px">韵部分组 <span class="tag tag-plan">拖动韵母到分组框；拖动组框可调顺序；每组＝矩阵的一列</span></div>' +
       '<div class="btn-row">' +
+      '<button id="p3-g-add">添加组</button>' +
+      '<button id="p3-g-del">删除末组</button>' +
+      '<button id="p3-g-yun">一键按韵+等分组</button>' +
+      '<button id="p3-g-shed">一键按摄+等分组</button>' +
+      '<button id="p3-g-shed2">一键按摄+等分组（江宕/止蟹/梗曾合并）</button>' +
+      '<span class="mount-note" style="margin:0">未分组的韵母不参与统计</span>' +
+      "</div>" +
+      '<div class="yg-wrap" id="p3-groups"></div>' +
+      '<div class="ds-head" style="margin-top:14px">韵母池（拖入上方分组框）</div>' +
+      '<div class="yg-wrap" id="p3-pool"></div>' +
+      '<div class="btn-row" style="margin-top:12px">' +
       '<button id="p3-calc" class="btn-primary">计算离合指数</button>' +
       '<button id="p3-exp">导出 Excel</button>' +
       '<button id="p3-extxt">导出 TXT</button>' +
@@ -990,23 +963,7 @@ registerPage({
     out.innerHTML = "<h3>四、结果</h3><div id=\"p3-matrix\"></div>";
     el.appendChild(out);
 
-    const grp = document.createElement("div");
-    grp.className = "panel";
-    grp.innerHTML =
-      "<h3>五、韵部分组 <span class=\"tag tag-plan\">拖动韵母到分组框；每组＝矩阵的一列</span></h3>" +
-      '<div class="btn-row">' +
-      '<button id="p3-g-add">添加组</button>' +
-      '<button id="p3-g-del">删除末组</button>' +
-      '<button id="p3-g-yun">一键按韵分组</button>' +
-      '<button id="p3-g-she">一键按摄分组</button>' +
-      '<button id="p3-g-shed">一键按摄等分组</button>' +
-      '<button id="p3-g-shed2">一键按摄等分组（江宕/止蟹/梗曾合并）</button>' +
-      '<span class="mount-note" style="margin:0">未分组的韵母不参与统计</span>' +
-      "</div>" +
-      '<div class="yg-wrap" id="p3-groups"></div>' +
-      '<div class="ds-head" style="margin-top:14px">韵母池（拖入上方分组框）</div>' +
-      '<div class="yg-wrap" id="p3-pool"></div>';
-    el.appendChild(grp);
+    const grp = calc;   // 分组控件已并入「计算口径」面板
 
     /* ---------- 交互 ---------- */
     const setPasteUI = () => {
@@ -1045,12 +1002,6 @@ registerPage({
         P3.unit = ev.target.value;
         if (P3.stats) P3.compute(); else P3.renderMatrix();
       }));
-    calc.querySelectorAll('input[name="p3-gran"]').forEach(r =>
-      r.addEventListener("change", ev => {
-        P3.gran = ev.target.value;
-        P3.applyGran();
-        toast("韵部粒度已切为：" + r.parentNode.textContent.trim());
-      }));
     calc.querySelector("#p3-calc").addEventListener("click", () => P3.compute());
     calc.querySelector("#p3-exp").addEventListener("click", () => P3.exportXlsx());
     calc.querySelector("#p3-extxt").addEventListener("click", () => P3.exportTxt());
@@ -1059,7 +1010,6 @@ registerPage({
     grp.querySelector("#p3-g-add").addEventListener("click", () => P3.addGroup());
     grp.querySelector("#p3-g-del").addEventListener("click", () => P3.delLastGroup());
     grp.querySelector("#p3-g-yun").addEventListener("click", () => P3.presetYunGroups());
-    grp.querySelector("#p3-g-she").addEventListener("click", () => P3.presetSheGroups(false));
     grp.querySelector("#p3-g-shed").addEventListener("click", () => P3.presetSheDengGroups(false));
     grp.querySelector("#p3-g-shed2").addEventListener("click", () => P3.presetSheDengGroups(true));
     grp.addEventListener("change", ev => {
@@ -1087,6 +1037,12 @@ registerPage({
         ev.dataTransfer.setData("text/plain", c.dataset.y);
         ev.dataTransfer.effectAllowed = "move";
         P3._dragFrom = c.dataset.from;
+        return;
+      }
+      const box = ev.target.closest(".gbox");
+      if (box && box.dataset.g && box.dataset.g !== "-1"){
+        ev.dataTransfer.setData("text/plain", "G:" + box.dataset.g);
+        ev.dataTransfer.effectAllowed = "move";
       }
     });
     [host, pool].forEach(box => {
@@ -1096,10 +1052,15 @@ registerPage({
       });
       box.addEventListener("drop", ev => {
         ev.preventDefault();
-        const y = ev.dataTransfer.getData("text/plain");
+        const data = ev.dataTransfer.getData("text/plain");
         const gbox = ev.target.closest(".gbox");
-        if (y && gbox && P3._dragFrom !== undefined)
-          P3.moveYm(y, P3._dragFrom, gbox.dataset.g);
+        if (data.indexOf("G:") === 0){
+          if (gbox && gbox.dataset.g !== "-1")
+            P3.moveGroup(parseInt(data.slice(2), 10), parseInt(gbox.dataset.g, 10));
+          return;
+        }
+        if (data && gbox && P3._dragFrom !== undefined)
+          P3.moveYm(data, P3._dragFrom, gbox.dataset.g);
         P3._dragFrom = undefined;
       });
     });
