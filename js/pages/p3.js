@@ -67,6 +67,7 @@ const P3 = {
     }
     const segs = P1.exportSegs();
     if (!segs.length){ if (!silent) toast("页1当前筛选下没有韵段"); return false; }
+    this.segsMeta = P1.exportSegsMeta();
     this.segs = segs.map((items, i) => ({
       title: "段" + (i + 1),
       items: items.map(it => ({
@@ -317,7 +318,8 @@ const P3 = {
       '<div class="p3-seg-line"><span class="p3-segno">' + (si + 1) + "</span>" +
       s.items.map(it => {
         const poly = this.isPolyChar(it.ch);
-        return '<span class="chip p3-ch' + (poly ? " p3-poly" : "") + '" data-si="' + si +
+        return '<span class="chip p3-ch' + (poly ? " p3-poly" : "") +
+          (this.highlightCh && it.ch === this.highlightCh ? " p3-hl" : "") + '" data-si="' + si +
           '" data-ch="' + esc(it.ch) + '" title="' +
           esc(it.ch + "：" + (it.mark || it.ym || "未定")) + '">' +
           esc(it.ch) + (it.mark ? '<i class="p3-mk">' + esc(it.mark) + "</i>" : "") + "</span>";
@@ -332,7 +334,7 @@ const P3 = {
     return allow ? p.ym + p.dj + p.tone : p.ym + p.tone;
   },
 
-  showReadMenu(ch, ev){
+  showReadMenu(ch, ev, si){
     if (typeof P1 === "undefined"){ toast("页1脚本未加载"); return; }
     const j = P1.judgeChar(ch);
     const cands = (j.candidates || []).filter(c => c.s);
@@ -364,32 +366,46 @@ const P3 = {
       cands.map(c => '<option value="' + esc(c.s) + '"' +
         (this.sToMark(c.s) === curMark ? " selected" : "") + ">" +
         esc(P1.polyOptionLabel(c)) + "</option>").join("") + "</select>" +
+      '<div class="opt-row" style="margin-top:6px">生效范围：' +
+      '<label><input type="radio" name="p3-rscope" value="all" checked> 全部韵段中的该字</label>' +
+      '<label><input type="radio" name="p3-rscope" value="seg"> 仅本段</label></div>' +
       '<div class="btn-row" style="margin-top:8px"><button id="p3-ctx-ok">确定修改</button>' +
       '<button id="p3-ctx-reset">恢复默认</button>' +
       '<button id="p3-ctx-cancel">取消</button></div>' +
-      '<div class="mount-note" style="margin-top:4px">生效范围＝全部韵段；' +
+      '<div class="mount-note" style="margin-top:4px">' +
       (this.src === "p1" ? "回写页1 多音字选择，页1/页2/页3 同步" : "仅改本页粘贴数据") + "</div>";
     menu.querySelector("#p3-ctx-close").onclick = () => menu.remove();
     menu.querySelector("#p3-ctx-cancel").onclick = () => menu.remove();
+    const scopeOf = () => {
+      const el = menu.querySelector('input[name="p3-rscope"]:checked');
+      return el ? el.value : "all";
+    };
     menu.querySelector("#p3-ctx-reset").onclick = () => {
+      const scope = scopeOf();
       menu.remove();
-      this.resetReadingOf(ch);
+      this.resetReadingOf(ch, scope, si);
     };
     menu.querySelector("#p3-ctx-ok").onclick = () => {
       const s = menu.querySelector("#p3-ctx-read").value;
+      const scope = scopeOf();
       menu.remove();
-      this.applyReadingChange(ch, s);
+      this.applyReadingChange(ch, s, scope, si);
     };
   },
 
-  applyReadingChange(ch, s){
+  applyReadingChange(ch, s, scope, si){
     const mark = this.sToMark(s);
     if (!mark){ toast("读音解析失败"); return; }
     const ym = mark.slice(0, -1);          // 多等韵 ym+dj+tone / 普通 ym+tone
     if (this.src === "p1" && typeof P1 !== "undefined" && P1.state.results){
       let n = 0;
+      const bi = (scope === "seg" && this.segsMeta && this.segsMeta[si])
+        ? this.segsMeta[si].bi : null;
       P1.state.results.forEach(r => r.chars.forEach(c => {
-        if (c.ch === ch && c.status === "poly"){ P1.state.polyChoices[c.key] = s; n++; }
+        if (c.ch === ch && c.status === "poly" &&
+            (bi == null || r.bi === bi)){
+          P1.state.polyChoices[c.key] = s; n++;
+        }
       }));
       if (!n){ toast("页1 中没有可改的该字读音"); return; }
       P1.recompute();          // 页1 重渲染（筛选自动生效）
@@ -400,9 +416,12 @@ const P3 = {
       toast("已把「" + ch + "」改为 " + mark + "（页1/页2/页3 同步）");
     } else {
       let n = 0;
-      this.segs.forEach(seg => seg.items.forEach(it => {
-        if (it.ch === ch){ it.ym = ym; it.mark = mark; n++; }
-      }));
+      this.segs.forEach((seg, i) => {
+        if (scope === "seg" && i !== si) return;
+        seg.items.forEach(it => {
+          if (it.ch === ch){ it.ym = ym; it.mark = mark; n++; }
+        });
+      });
       if (!n){ toast("未找到该字"); return; }
       this.stats = null;
       this.renderSegs();
@@ -449,8 +468,18 @@ const P3 = {
       if (s.items.some(it => it.ch === ch)) hits.push({ no: i + 1, s });
     });
     if (!hits.length){ toast("没有含「" + ch + "」的韵段"); return; }
-    this.popup('字「' + esc(ch) + "」所在韵段（" + hits.length + "）",
-      hits.map(h => this.segLine(h)).join(""), ev);
+    const on = this.highlightCh === ch;
+    const menu = this.popup('字「' + esc(ch) + "」所在韵段（" + hits.length + "）",
+      hits.map(h => this.segLine(h)).join("") +
+      '<div class="btn-row" style="margin-top:8px"><button id="p3-hl-toggle" class="btn-primary">' +
+      (on ? "取消高亮" : "把所有韵段中的「" + esc(ch) + "」涂成浅红") + "</button></div>", ev);
+    const btn = menu.querySelector("#p3-hl-toggle");
+    if (btn) btn.onclick = () => {
+      this.highlightCh = on ? "" : ch;
+      menu.remove();
+      this.renderSegs();
+      toast(on ? "已取消高亮" : "已把全部「" + ch + "」涂成浅红");
+    };
   },
 
   /* 右击交点格：看 A 组与 B 组同押的全部韵段 */
@@ -505,12 +534,14 @@ const P3 = {
   },
 
   /* 右击字：只改「这一个字」的组（字级改组，不动整个韵母） */
-  showGroupMenu(ch, ev){
+  showGroupMenu(ch, ev, si){
     if (!this.groups.length){ toast("先在「三、计算口径」里建好组（一键分组或添加组）"); return; }
     const item = this.segs.flatMap(s => s.items).find(x => x.ch === ch);
     if (!item || !item.ym){ toast("「" + ch + "」没有确定的韵母"); return; }
     const y = item.ym;
-    const cur = this.charGrp[ch] || "";
+    const segItem = (si != null && this.segs[si])
+      ? this.segs[si].items.find(x => x.ch === ch) : null;
+    const cur = (segItem && segItem.grp) || this.charGrp[ch] || "";
     const gname = this.groups.find(g => g.items.indexOf(y) >= 0);
     const old = document.getElementById("p3-popmenu");
     if (old) old.remove();
@@ -541,9 +572,12 @@ const P3 = {
         '<div class="p3-catlist" data-ci="' + ci + '" style="display:none">' +
         c.list.map(n => '<button class="p3-gpick" data-g="' + esc(n) + '">' + esc(n) + "</button>").join("") +
         "</div></div>").join("") +
+      '<div class="opt-row" style="margin-top:6px">生效范围：' +
+      '<label><input type="radio" name="p3-gscope" value="all" checked> 全部韵段中的该字</label>' +
+      '<label><input type="radio" name="p3-gscope" value="seg"> 仅本段</label></div>' +
       '<div class="btn-row" style="margin-top:8px"><button id="p3-gok" class="btn-primary">确定修改</button>' +
       '<button id="p3-grst">恢复默认</button><button id="p3-gcancel">取消</button></div>' +
-      '<div class="mount-note" style="margin-top:4px">仅改本字在统计中的归属；同一韵母的其他字不变。</div>';
+      '<div class="mount-note" style="margin-top:4px">只改本字在统计中的归属（同一韵母的其他字不变）。</div>';
     document.body.appendChild(menu);
     menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
       window.innerWidth - (menu.offsetWidth + 24))) + "px";
@@ -572,30 +606,53 @@ const P3 = {
     });
     menu.querySelector("#p3-pop-close").onclick = () => menu.remove();
     menu.querySelector("#p3-gcancel").onclick = () => menu.remove();
+    const gscopeOf = () => {
+      const el = menu.querySelector('input[name="p3-gscope"]:checked');
+      return el ? el.value : "all";
+    };
     menu.querySelector("#p3-gok").onclick = () => {
       const v = picked;
-      if (v) this.charGrp[ch] = v;
-      else delete this.charGrp[ch];
+      const scope = gscopeOf();
       menu.remove();
-      this.stats = null;
-      this.renderMatrix();
-      toast(v ? "「" + ch + "」已改到组「" + v + "」" : "「" + ch + "」已恢复默认分组");
+      this.applyGroupChange(ch, v, scope, si);
+      toast(v ? "「" + ch + "」已改到组「" + v + "」" + (scope === "seg" ? "（仅本段）" : "（全部韵段）")
+              : "「" + ch + "」已恢复默认分组");
     };
     menu.querySelector("#p3-grst").onclick = () => {
-      delete this.charGrp[ch];
+      const scope = gscopeOf();
       menu.remove();
-      this.stats = null;
-      this.renderMatrix();
+      this.applyGroupChange(ch, "", scope, si);
       toast("「" + ch + "」已恢复默认分组");
     };
   },
 
+  /* 字级改组：scope=all 全部韵段中的该字；scope=seg 仅本段那一个字 */
+  applyGroupChange(ch, gname, scope, si){
+    if (scope === "seg"){
+      const seg = this.segs[si];
+      if (seg) seg.items.forEach(it => {
+        if (it.ch !== ch) return;
+        if (gname) it.grp = gname; else delete it.grp;
+      });
+    } else {
+      if (gname) this.charGrp[ch] = gname; else delete this.charGrp[ch];
+      this.segs.forEach(s => s.items.forEach(it => {
+        if (it.ch === ch) delete it.grp;
+      }));
+    }
+    this.stats = null;
+    this.renderMatrix();
+  },
+
   /* 恢复某字的默认读音（页1 来源：清掉该字的多音选择；文本来源：按判定表重新消歧） */
-  resetReadingOf(ch){
+  resetReadingOf(ch, scope, si){
     if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
       let n = 0;
+      const bi = (scope === "seg" && this.segsMeta && this.segsMeta[si])
+        ? this.segsMeta[si].bi : null;
       P1.state.results.forEach(r => r.chars.forEach(c => {
-        if (c.ch === ch && P1.state.polyChoices[c.key] !== undefined){
+        if (c.ch === ch && P1.state.polyChoices[c.key] !== undefined &&
+            (bi == null || r.bi === bi)){
           delete P1.state.polyChoices[c.key]; n++;
         }
       }));
@@ -608,7 +665,8 @@ const P3 = {
       toast("「" + ch + "」已恢复默认读音");
     } else {
       let n = 0;
-      this.segs.forEach(s => {
+      this.segs.forEach((s, si2) => {
+        if (scope === "seg" && si2 !== si) return;
         const raw = s.items.map(it => ({ ch: it.ch, mark: "" }));
         const res = this.resolveSeg(raw);
         s.items.forEach((it, i) => {
@@ -652,6 +710,7 @@ const P3 = {
   },
   resetAllGroups(){
     this.charGrp = {};
+    this.segs.forEach(s => s.items.forEach(it => { delete it.grp; }));
     this.stats = null;
     this.renderMatrix();
     toast("已一键恢复默认分组（字级改组已全部清除）");
@@ -741,7 +800,7 @@ const P3 = {
   },
   hasOverrides(gname){
     return this.segs.some(s => s.items.some(it =>
-      it.ch && it.ym && this.charGrp[it.ch] === gname));
+      it.ym && (it.grp || (this.charGrp[it.ch] || "")) === gname));
   },
 
   /* ---------- 分组（韵部） ---------- */
@@ -842,7 +901,7 @@ const P3 = {
     const self = {}, mutual = {}, z = {}, cz = {};
     const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
     this.segs.forEach(s => {
-      const ys = s.items.map(it => it.ym ? this.effUnit(it.ym, it.ch) : "");
+      const ys = s.items.map(it => it.ym ? this.effUnit(it.ym, it) : "");
       const k = ys.length;
       if (this.unit === "yunzu"){
         /* 韵组：段内任意两韵脚互为一次相押；字次按韵组计（每组 2 字次） */
@@ -1444,9 +1503,10 @@ registerPage({
       if (!c) return;
       if (p3clickTimer) return;
       const x = ev.clientX, y = ev.clientY, ch = c.dataset.ch;
+      const si = parseInt(c.dataset.si, 10);
       p3clickTimer = setTimeout(() => {
         p3clickTimer = null;
-        P3.showReadMenu(ch, { clientX: x, clientY: y });
+        P3.showReadMenu(ch, { clientX: x, clientY: y }, isFinite(si) ? si : null);
       }, 240);
     });
     seglist.addEventListener("dblclick", ev => {
@@ -1459,7 +1519,8 @@ registerPage({
       const c = ev.target.closest(".chip");
       if (!c) return;
       ev.preventDefault();
-      P3.showGroupMenu(c.dataset.ch, ev);
+      const si = parseInt(c.dataset.si, 10);
+      P3.showGroupMenu(c.dataset.ch, ev, isFinite(si) ? si : null);
     });
 
     /* 结果表：右击交点格＝看同押韵段；拖动行头＝调整行列顺序（列随行同步） */
@@ -1471,22 +1532,27 @@ registerPage({
         ev.preventDefault();
         P3.showPairSegs(parseInt(td.dataset.ri, 10), parseInt(td.dataset.ci, 10), ev);
       });
-      matrixHost.addEventListener("dragstart", ev => {
+      /* 行拖动：按住「韵部」列的行头，拖到目标行松开即可（HTML5 dnd 在表格上不稳，改走指针） */
+      let dragFromIdx = -1;
+      matrixHost.addEventListener("mousedown", ev => {
         const th = ev.target.closest("th[data-g]");
-        if (th){
-          ev.dataTransfer.setData("text/plain", "ROW:" + th.dataset.g);
-          ev.dataTransfer.effectAllowed = "move";
-        }
+        if (!th || ev.button !== 0) return;
+        dragFromIdx = parseInt(th.dataset.g, 10);
+        th.classList.add("p3-dragging");
+        document.body.style.cursor = "grabbing";
+        ev.preventDefault();
       });
-      matrixHost.addEventListener("dragover", ev => {
-        if (ev.target.closest("th[data-g]")) ev.preventDefault();
-      });
-      matrixHost.addEventListener("drop", ev => {
-        const th = ev.target.closest("th[data-g]");
-        const data = ev.dataTransfer.getData("text/plain");
-        if (th && data.indexOf("ROW:") === 0){
-          ev.preventDefault();
-          P3.moveGroup(parseInt(data.slice(4), 10), parseInt(th.dataset.g, 10));
+      window.addEventListener("mouseup", ev => {
+        if (dragFromIdx < 0) return;
+        const from = dragFromIdx;
+        dragFromIdx = -1;
+        document.body.style.cursor = "";
+        matrixHost.querySelectorAll("th.p3-dragging").forEach(x => x.classList.remove("p3-dragging"));
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const target = el && el.closest ? el.closest("th[data-g]") : null;
+        if (target){
+          const to = parseInt(target.dataset.g, 10);
+          if (isFinite(to) && to !== from) P3.moveGroup(from, to);
         }
       });
     }
