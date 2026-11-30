@@ -1044,14 +1044,21 @@ const P3 = {
   },
 
   /* ---------- 着色 ---------- */
-  /* 50–90 在红（I<50）与蓝（I>90）之间按 RGB 线性过渡，不经过绿色 */
+  /* 50–90 过渡：浅红（不押）→ 浅紫 → 浅蓝（押），紫色段更明显 */
   colorOf(I){
     if (I == null || isNaN(I)) return "";
-    if (I <= 50) return "background:rgb(248,211,211);color:#8c2f22";
-    if (I >= 90) return "background:rgb(199,219,244);color:#1c3f80";
+    if (I <= 50) return "background:rgb(250,226,226);color:#8c2f22";
+    if (I >= 90) return "background:rgb(208,232,246);color:#1c3f80";
+    const RED = [250, 226, 226], PURPLE = [228, 212, 246], BLUE = [208, 232, 246];
     const t = (I - 50) / 40;
-    const RED = [248, 211, 211], BLUE = [199, 219, 244];
-    const c = RED.map((v, i) => Math.round(v + (BLUE[i] - v) * t));
+    let c;
+    if (t < 0.5){
+      const u = t * 2;
+      c = RED.map((v, i) => Math.round(v + (PURPLE[i] - v) * u));
+    } else {
+      const u = (t - 0.5) * 2;
+      c = PURPLE.map((v, i) => Math.round(v + (BLUE[i] - v) * u));
+    }
     return "background:rgb(" + c.join(",") + ");color:#2c2a25";
   },
 
@@ -1102,7 +1109,7 @@ const P3 = {
           /* 右上三角：指数区。有数据按 50/90 三档；无互押＝红底横杠（同 I<50 红） */
           cls += " p3-i" + (ci === ri + 1 ? " p3-edge" : "");
           if (cell.O){ text = cell.I.toFixed(1); style = this.colorOf(cell.I); }
-          else { text = "—"; style = "background:rgb(248,211,211);color:#8c2f22"; }
+          else { text = "—"; style = "background:rgb(250,226,226);color:#8c2f22"; }
         } else if (tri && ci === ri){
           /* 对角：蓝（同 I>90 蓝，阶梯线在此折行） */
           cls += " p3-diag" + (ri > 0 ? " p3-diagtop" : "");
@@ -1111,7 +1118,7 @@ const P3 = {
           /* 左下三角：与右上以对角为轴对称（同色底，显示韵次） */
           cls += " p3-n";
           text = cell.value || "";
-          style = cell.O ? this.colorOf(cell.I) : "background:rgb(248,211,211)";
+          style = cell.O ? this.colorOf(cell.I) : "background:rgb(250,226,226)";
         } else {
           text = cell.value || "";
           style = this.colorOf(cell.I);
@@ -1219,11 +1226,19 @@ const P3 = {
     /* 单元格 */
     const cssColor = (I) => {
       if (I == null || isNaN(I)) return null;
-      if (I <= 50) return "rgb(248,211,211)";
-      if (I >= 90) return "rgb(199,219,244)";
+      if (I <= 50) return "rgb(250,226,226)";
+      if (I >= 90) return "rgb(208,232,246)";
+      const R = [250, 226, 226], P = [228, 212, 246], B = [208, 232, 246];
       const t = (I - 50) / 40;
-      const R = [248, 211, 211], B = [199, 219, 244];
-      return "rgb(" + R.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")";
+      let c;
+      if (t < 0.5){
+        const u = t * 2;
+        c = R.map((v, i) => Math.round(v + (P[i] - v) * u));
+      } else {
+        const u = (t - 0.5) * 2;
+        c = P.map((v, i) => Math.round(v + (B[i] - v) * u));
+      }
+      return "rgb(" + c.join(",") + ")";
     };
     rows.forEach((r, ri) => {
       const y = yStart + ri * rowH;
@@ -1236,13 +1251,13 @@ const P3 = {
         const x = cellX(ci);
         let bg, text, fg = "#2c2a25";
         if (ci > ri){
-          bg = cell.O ? cssColor(cell.I) : "rgb(248,211,211)";
+          bg = cell.O ? cssColor(cell.I) : "rgb(250,226,226)";
           text = cell.O ? cell.I.toFixed(1) : "—";
           if (!cell.O) fg = "#8c2f22";
         } else if (ci === ri){
-          bg = "rgb(199,219,244)"; text = cell.value || ""; fg = "#1c3f80";
+          bg = "rgb(208,232,246)"; text = cell.value || ""; fg = "#1c3f80";
         } else {
-          bg = cell.O ? cssColor(cell.I) : "rgb(248,211,211)";
+          bg = cell.O ? cssColor(cell.I) : "rgb(250,226,226)";
           text = cell.value || "";
           if (!cell.O) fg = "#8c2f22";
         }
