@@ -23,7 +23,7 @@ API = "https://api.github.com/repos/chinese-poetry/chinese-poetry/contents/"
 CDN = "https://cdn.jsdelivr.net/gh/chinese-poetry/chinese-poetry@master/"
 FOLDERS = ["全唐诗", "宋词", "元曲", "五代诗词", "诗经", "楚辞", "四书五经", "论语", "蒙学",
            "纳兰性德", "曹操诗集", "幽梦影"]
-THRESHOLD = 5
+THRESHOLD = 20
 
 
 def q(url):
