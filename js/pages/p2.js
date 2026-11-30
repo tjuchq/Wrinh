@@ -241,7 +241,64 @@ const P2Graph = {
     if (!text.trim()){ toast("请先粘贴韵段（每行一个韵段）"); return false; }
     this.src = "paste";
     const segs = this.segmentsFromText(text).map(line => this.parseLineTokens(line));
+    this.applySegContext(segs);   // 跟韵段：多音字按页1 同一套打分取默认读音
     return this.buildFromSegs(segs);
+  },
+
+  /* 跟韵段（与页1 同一算法）：无读音标识的多音字按段内环境打分—— */
+  /* 候选判定值支持×100 + 韵母支持×5 + 本摄支持×3 + 互认摄支持（江宕/梗曾×2，止蟹/遇流效/果假×1） */
+  applySegContext(segs){
+    if (typeof P1 === "undefined" || !P1.judgeChar) return;
+    segs.forEach(seg => {
+      const info = seg.map(it => {
+        let cands = ((P1.judgeChar(it.ch).candidates) || []).filter(c => c.s);
+        if (!cands.length){
+          /* 简繁/异体回退（与本页图形匹配同源）；空标识的占位候选不要 */
+          const seen = new Set();
+          for (const t of this.matchChars(it.ch)){
+            ((P1.judgeChar(t).candidates) || []).forEach(c => {
+              if (c.s && !seen.has(c.s)){ seen.add(c.s); cands.push(c); }
+            });
+          }
+        }
+        if (it.val){
+          const hit = cands.find(c => this.sToMark(c.s) === it.val) || null;
+          return { it, cands, chosen: hit, fixed: true };
+        }
+        return { it, cands, chosen: cands[0] || null, fixed: false };
+      });
+      const cnt = {}, rcnt = {}, scnt = {};
+      info.forEach(x => {
+        const c = x.chosen; if (!c) return;
+        if (c.v) cnt[c.v] = (cnt[c.v] || 0) + 1;
+        if (c.yunmu) rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
+        if (c.she) scnt[c.she] = (scnt[c.she] || 0) + 1;
+      });
+      info.forEach(x => {
+        const c = x.chosen; if (!c) return;
+        cnt[c.v] = Math.max(0, (cnt[c.v] || 0) - 1);
+        rcnt[c.yunmu] = Math.max(0, (rcnt[c.yunmu] || 0) - 1);
+        scnt[c.she] = Math.max(0, (scnt[c.she] || 0) - 1);
+        if (!x.fixed && x.cands.length > 1){
+          let best = x.cands[0], bs = -1;
+          x.cands.forEach(cd => {
+            const ally = (P1.SHE_ALLY && P1.SHE_ALLY[cd.she]) || {};
+            let a = 0;
+            Object.keys(ally).forEach(k => { a += (scnt[k] || 0) * ally[k]; });
+            const s = (cnt[cd.v] || 0) * 100 + (rcnt[cd.yunmu] || 0) * 5 +
+              (scnt[cd.she] || 0) * 3 + a;
+            if (s > bs){ bs = s; best = cd; }
+          });
+          if (best) x.it.val = this.sToMark(best.s);
+        }
+        if (!x.fixed && x.cands.length === 1){
+          x.it.val = this.sToMark(x.cands[0].s);
+        }
+        cnt[c.v] = (cnt[c.v] || 0) + 1;
+        rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
+        scnt[c.she] = (scnt[c.she] || 0) + 1;
+      });
+    });
   },
 
   /* 行 → [{ch, val}]：识别「字[判定值]」读音标识（页1复制输出带）；无标识 val="" */

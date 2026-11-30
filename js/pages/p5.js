@@ -55,9 +55,12 @@ const P5 = {
   DENG_ORDER: ["一", "二", "三", "四"],
   HU_ORDER: ["開", "開合", "合"],
   QZ_ORDER: ["全清", "次清", "次濁", "全濁"],
-  WUYIN_ORDER: ["喉", "牙", "舌", "齒", "唇"],
-  ZU_ORDER: ["幫", "端", "知", "精", "莊", "章", "見", "影", "曉", "來", "日"],
-  LEI_ORDER: ["A類", "B類", "C類"],
+  WUYIN_ORDER: ["脣", "舌", "齒", "牙", "喉"],
+  ZU_ORDER: ["幫", "端", "知", "精", "莊", "章", "見", "影"],
+  MU_ORDER: ["幫", "滂", "並", "明", "端", "透", "定", "泥", "知", "徹", "澄", "孃",
+    "精", "清", "從", "心", "邪", "莊", "初", "崇", "生", "俟", "章", "昌", "常", "書", "船", "日",
+    "見", "溪", "羣", "疑", "曉", "匣", "影", "云", "以", "來"],
+  LEI_ORDER: ["A", "B", "C"],
   SHE_ORDER: ["通", "江", "止", "遇", "蟹", "臻", "山", "效", "果", "假", "宕", "梗", "曾", "流", "深", "咸"],
   YUN_ORDER: ["東", "冬", "鍾", "江", "支", "脂", "之", "微", "魚", "虞", "模", "齊", "佳", "皆", "灰", "咍",
     "祭", "泰", "夬", "廢", "真", "臻", "文", "殷", "元", "魂", "痕", "寒", "刪", "山", "先", "仙",
@@ -78,15 +81,13 @@ const P5 = {
       "韻系": this.YUN_ORDER, "呼": this.HU_ORDER, "等": this.DENG_ORDER,
       "類": this.LEI_ORDER, "聲": this.TONE_ORDER, "組": this.ZU_ORDER,
       "五音": this.WUYIN_ORDER, "清濁": this.QZ_ORDER, "韻目": this.YUNMU_ORDER,
-      "韻圖等": this.DENG_ORDER, "攝": this.SHE_ORDER, "字母": this.ZIMU_ORDER
+      "韻圖等": this.DENG_ORDER, "攝": this.SHE_ORDER, "字母": this.ZIMU_ORDER,
+      "母": this.MU_ORDER
     };
     if (k === "聲類"){
       if (!this._slOrder){
-        const seq = ["幫", "滂", "並", "明", "端", "透", "定", "泥", "來", "見", "溪", "羣", "疑",
-          "影", "曉", "匣", "云", "精", "清", "從", "心", "邪", "知", "徹", "澄", "孃",
-          "莊", "初", "崇", "生", "俟", "章", "昌", "常", "書", "船", "日", "以"];
         const out = [];
-        seq.forEach(m => { (P5_SHENGLEI[m] || "").split("").forEach(c => out.push(c)); });
+        this.MU_ORDER.forEach(m => { (P5_SHENGLEI[m] || "").split("").forEach(c => out.push(c)); });
         this._slOrder = out;
       }
       return this._slOrder;
@@ -129,7 +130,9 @@ const P5 = {
     batchRows: null,
     fields: null,
     chosen: {},    // 多音字：选中的读音下标
-    expanded: {}   // 多音字：是否展开其余读音
+    expanded: {},  // 多音字：是否展开其余读音
+    showRare: false,   // 反查是否显示生僻字
+    hiddenRare: 0      // 上次反查隐藏的生僻字数
   },
 
   /* ---------- 索引 ---------- */
@@ -302,12 +305,31 @@ const P5 = {
         for (const k of this.FILTER_FIELDS){
           if (f[k] && String(this.colVal(o, k)).indexOf(f[k]) < 0) return;
         }
-        out.push(Object.assign({ "查得字": ch }, o));
+        out.push(Object.assign({ "查得字": ch }, o, { "生僻": this.isRare(ch) ? 1 : 0 }));
       });
     });
     out.sort((a, b) => (a["韻"] || "").localeCompare(b["韻"] || "", "zh") ||
       (a["查得字"] || "").localeCompare(b["查得字"] || "", "zh"));
-    this.state.hits = out;
+    this.state.hiddenRare = this.state.showRare ? 0 : out.filter(x => x["生僻"]).length;
+    this.state.hits = this.state.showRare ? out : out.filter(x => !x["生僻"]);
+  },
+
+  /* 生僻字表（tools/build_char_stats.py 生成）：字 → {rare, freq} */
+  buildRare(){
+    const d = DataHub.get("生僻字表.csv");
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const ch = (o["字"] || "").trim();
+      if (ch) m.set(ch, { rare: (o["生僻"] || "").trim() === "1",
+                          freq: parseInt(o["字频"], 10) || 0 });
+    });
+    this.rareMap = m;
+    return m;
+  },
+  isRare(ch){
+    const m = (this.rareMap && this.rareMap.size) ? this.rareMap : this.buildRare();
+    const it = m.get(ch);
+    return !!(it && it.rare);
   },
 
   /* ---------- C. 批量注音（拟音接口预留） ---------- */
@@ -510,8 +532,7 @@ const P5 = {
         '<div class="fmt-box"><textarea id="p5-batch" class="input-box" style="min-height:120px" ' +
         'placeholder="粘贴文本（最多 3000 字）">' + esc(this.state.batch) + "</textarea></div>" +
         '<div class="btn-row"><button id="p5-runb" class="btn-primary">批量注音</button>' +
-        '<button id="p5-txt">导出 TXT</button>' +
-        '<button id="p5-xlsx">导出 Excel</button></div>';
+        '<button id="p5-txt">导出 TXT</button></div>';
     }
 
     let ctrl = document.getElementById("p5-controls");
@@ -533,7 +554,8 @@ const P5 = {
     if (this.state.tab === "one" && this.state.result)
       stats.push("查询 " + this.state.result.chars.length + " 字，命中 " + this.state.result.total + " 条读音");
     if (this.state.tab === "filter" && this.state.hits)
-      stats.push("命中 " + this.state.hits.length + " 条");
+      stats.push("命中 " + this.state.hits.length + " 条" +
+        (this.state.hiddenRare ? "（已隐藏生僻字 " + this.state.hiddenRare + " 条）" : ""));
     if (this.state.tab === "batch" && this.state.batchRows)
       stats.push("共 " + this.state.batchRows.length + " 字");
     res.innerHTML = (stats.length ? '<div class="stats-line">' + esc(stats.join("　·　")) + "</div>" : "") +
@@ -568,6 +590,12 @@ const P5 = {
         this.state.flt[inp.dataset.p5Flt] = v;
         if (inp.value !== v) inp.value = v;   // 回显繁体
       });
+      this.runFilter();
+      this.render(el);
+    });
+    const sr = document.getElementById("p5-showrare");
+    if (sr) sr.addEventListener("change", () => {
+      this.state.showRare = sr.checked;
       this.runFilter();
       this.render(el);
     });
@@ -628,7 +656,9 @@ const P5 = {
         '" value="' + esc(cur) + '" placeholder="输入关键字（自动简转繁）" style="width:160px"></label>';
     }).join("");
     return '<div class="opt-row" style="flex-wrap:wrap">' + rowMain + "</div>" +
-      '<div class="opt-row" style="flex-wrap:wrap;margin-top:4px">' + rowBig + "</div>";
+      '<div class="opt-row" style="flex-wrap:wrap;margin-top:4px">' + rowBig +
+      '<label><input type="checkbox" id="p5-showrare"' +
+      (this.state.showRare ? " checked" : "") + "> 显示生僻字</label></div>";
   }
 };
 
@@ -644,7 +674,7 @@ registerPage({
     "3. <b>批量注音</b>：粘贴 ≤3000 字文本，输出拟音。<br>" +
     "结果可导出 Excel / TXT。本页只读数据，不写入任何数据文件。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
-         "异体字表.csv", "简繁词组.csv"],
+         "异体字表.csv", "简繁词组.csv", "生僻字表.csv"],
 
   mount(el){
     el.innerHTML = "";

@@ -87,7 +87,7 @@ function setConn(ok, text){
 
 /* ---------- 启动：先更新数据，再进入 ---------- */
 const BOOT_TABLES = ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
-                     "异体字表.csv", "简繁词组.csv", "全局配置.csv"];
+                     "异体字表.csv", "简繁词组.csv", "生僻字表.csv", "全局配置.csv"];
 
 async function boot(){
   App.buildNav();

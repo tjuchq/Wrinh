@@ -29,7 +29,9 @@ const P6 = {
     era: "切韵",
     baseIdx: 0,     // 韵脚多音时选第几个读音作基准
     sel: {},        // 自选习惯：韵母 → bool
-    rows: null
+    rows: null,
+    toneMode: "strict",  // strict=不同声调不同押 | shangqu=仅上去同押 | shu=平上去通押
+    showRare: false
   },
 
   buildJudge(){
@@ -70,6 +72,37 @@ const P6 = {
     return [...s].sort((a, b) => a.localeCompare(b, "zh"));
   },
 
+  /* 生僻字表（同页5） */
+  buildRare(){
+    const d = DataHub.get("生僻字表.csv");
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const ch = (o["字"] || "").trim();
+      if (ch) m.set(ch, { rare: (o["生僻"] || "").trim() === "1",
+                          freq: parseInt(o["字频"], 10) || 0 });
+    });
+    this.rareMap = m;
+    return m;
+  },
+  isRare(ch){
+    const m = (this.rareMap && this.rareMap.size) ? this.rareMap : this.buildRare();
+    const it = m.get(ch);
+    return !!(it && it.rare);
+  },
+
+  /* 声调通押：strict 同调 | shangqu 上去同押 | shu 平上去通押（入声独立） */
+  toneOk(t, baseT){
+    if (!t || !baseT) return true;
+    const mode = this.state.toneMode;
+    if (mode === "strict") return t === baseT;
+    if (mode === "shangqu"){
+      const g = x => (x === "上" || x === "去") ? "上去" : x;
+      return g(t) === g(baseT);
+    }
+    const g = x => x === "入" ? "入" : "舒";
+    return g(t) === g(baseT);
+  },
+
   readingsOf(ch){
     const map = this.judge();
     let rows = (map.get(ch) || []).slice();
@@ -92,13 +125,13 @@ const P6 = {
     return out;
   },
 
-  collectByYm(ym, skipCh){
+  collectByYm(ym, skipCh, toneCk){
     const map = this.judge();
     const out = [];
     map.forEach((rows, ch) => {
       if (skipCh && ch === skipCh) return;
       rows.forEach(o => {
-        if (this.ymOf(o) === ym) out.push({ ch, mark: this.markOf(o) });
+        if (this.ymOf(o) === ym && (!toneCk || toneCk(o))) out.push({ ch, mark: this.markOf(o) });
       });
     });
     /* 同字同标识去重 */
@@ -120,14 +153,16 @@ const P6 = {
     const readings = this.readingsOf(ch);
     const base = readings[this.state.baseIdx] || readings[0] || null;
     const baseYm = base ? this.ymOf(base) : "";
-    const same = baseYm ? this.collectByYm(baseYm, ch) : [];
+    const baseTone = base ? (base["聲"] || "") : "";
+    const same = baseYm ? this.collectByYm(baseYm, ch, o => this.toneOk(o["聲"], baseTone)) : [];
     /* 自选习惯：勾选的韵母 → 字 */
     const custom = [];
     const map = this.judge();
     Object.keys(this.state.sel).forEach(ym => {
       if (!this.state.sel[ym]) return;
       map.forEach((rows, c2) => rows.forEach(o => {
-        if (this.ymOf(o) === ym) custom.push({ ch: c2, ym, mark: this.markOf(o) });
+        if (this.ymOf(o) === ym && this.toneOk(o["聲"], baseTone))
+          custom.push({ ch: c2, ym, mark: this.markOf(o) });
       }));
     });
     const seen = new Set();
@@ -163,10 +198,12 @@ const P6 = {
   },
 
   chipList(list){
-    if (!list.length) return '<div class="mount-note">（无）</div>';
-    return '<div class="yg-wrap">' + list.map(x =>
-      '<span class="chip">' + esc(x.ch) + (x.mark ? '<i class="p3-mk">' + esc(x.mark) + "</i>" : "") +
-      "</span>").join("") + "</div>";
+    const show = list.filter(x => this.state.showRare || !this.isRare(x.ch));
+    if (!show.length) return '<div class="mount-note">（无）</div>';
+    return '<div class="yg-wrap">' + show.map(x =>
+      '<span class="chip">' + esc(x.ch) + "</span>").join("") + "</div>" +
+      (show.length < list.length
+        ? '<div class="mount-note">已隐藏生僻字 ' + (list.length - show.length) + " 字</div>" : "");
   },
 
   render(el){
@@ -199,6 +236,14 @@ const P6 = {
       '<label>韵脚：<input id="p6-ch" type="text" maxlength="4" style="width:70px;text-align:center" value="' + esc(this.state.query) + '"></label>' +
       '<label>时代大类：<select id="p6-eragroup">' + groupOpts + "</select></label>" +
       '<label>拟音时代：<select id="p6-era"' + (curGroup.eras.length ? "" : " disabled") + ">" + eraOpts + "</select></label>" +
+      '<span style="margin-left:auto"></span>' +
+      '<label>声调：<select id="p6-tone">' +
+      '<option value="strict"' + (this.state.toneMode === "strict" ? " selected" : "") + ">不同声调不同押</option>" +
+      '<option value="shangqu"' + (this.state.toneMode === "shangqu" ? " selected" : "") + ">仅上去同押</option>" +
+      '<option value="shu"' + (this.state.toneMode === "shu" ? " selected" : "") + ">平上去通押</option>" +
+      "</select></label>" +
+      '<label><input type="checkbox" id="p6-showrare"' +
+      (this.state.showRare ? " checked" : "") + "> 显示生僻字</label>" +
       readOpts +
       '<button id="p6-run" class="btn-primary">计算</button>' +
       '<button id="p6-txt">导出 TXT</button>' +
@@ -267,6 +312,17 @@ const P6 = {
       P6.run();
       P6.render(el);
     });
+    const tm = document.getElementById("p6-tone");
+    tm.addEventListener("change", () => {
+      P6.state.toneMode = tm.value;
+      P6.state.rows = null;
+      P6.render(el);
+    });
+    const sr = document.getElementById("p6-showrare");
+    sr.addEventListener("change", () => {
+      P6.state.showRare = sr.checked;
+      P6.render(el);
+    });
     ctrlEl.querySelectorAll("[data-p6-ym]").forEach(cb =>
       cb.addEventListener("change", () => {
         P6.state.sel[cb.dataset.p6Ym] = cb.checked;
@@ -285,8 +341,10 @@ registerPage({
     "① <b>同韵（严格）</b>：韵母相同（韵目，多等韵带切韵等）；" +
     "② <b>邻韵（时代默认）</b>：每个时代的默认邻韵表尚未设置——接口占位；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，列出这些韵母的全部字。" +
+    "声调可选：不同声调不同押（默认）/ 仅上去同押 / 平上去通押（入声独立）；生僻字默认隐藏。" +
     "<br>拟音数据尚未录入，时代目前只作标记。结果可导出 TXT。本页只读数据，不写入任何数据文件。",
-  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "异体字表.csv", "简繁词组.csv"],
+  deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "异体字表.csv", "简繁词组.csv",
+         "生僻字表.csv"],
 
   mount(el){
     el.innerHTML = "";

@@ -39,6 +39,15 @@ const P3_YUN_ORDER = ["東","冬","鍾","江","支","脂","之","微","魚","虞
   "歌","麻","陽","唐","庚","耕","清","青","蒸","登","尤","侯","幽","侵","覃","談","鹽","添","咸","銜","嚴","凡"];
 const p3idx = (arr, v) => { const i = arr.indexOf(v); return i < 0 ? 99 : i; };
 
+/* 互认摄（与页1 SHE_ALLY 同）：江宕/梗曾 ×2，止蟹/遇流效/果假 ×1 */
+const P3_SHE_ALLY = {
+  江: { 宕: 2 }, 宕: { 江: 2 },
+  梗: { 曾: 2 }, 曾: { 梗: 2 },
+  止: { 蟹: 1 }, 蟹: { 止: 1 },
+  遇: { 流: 1, 效: 1 }, 流: { 遇: 1, 效: 1 }, 效: { 遇: 1, 流: 1 },
+  果: { 假: 1 }, 假: { 果: 1 },
+};
+
 const P3 = {
   method: "trad",        // trad | msoeg
   zhuangToEr: false,     // 庄组一律归二等（分组口径选项）
@@ -122,29 +131,51 @@ const P3 = {
     return this.unitKey(c.yun, c.deng, c.zu);
   },
 
-  /* 段内读音消歧：同一韵段的韵脚应属同一韵部。
-     先取「本段支持数」最高的单位（有多少个字的候选读音落在该单位），
-     落在该单位的字一律取该读音；不在其中的字取自己的第一候选。 */
+  /* 段内读音消歧（跟韵段）：与页1 同一套打分——
+     候选判定值段内支持×100 + 候选韵母支持×5 + 候选本摄支持×3 + 互认摄支持 */
   resolveSeg(raw){
     const cands = raw.map(it => {
       if (it.mark && it.mark.length >= 2)
-        return [{ ym: this.normYm(it.mark.slice(0, -1)), yun: "", deng: "", zu: "" }];
+        return [{ ym: this.normYm(it.mark.slice(0, -1)), pan: "", she: "",
+                  yun: "", deng: "", zu: "" }];
       return this.lookupCands(it.ch).map(c => ({
         ym: this.unitKey(c.yun, c.deng, c.zu),
+        pan: c.pan || "", she: c.she || "",
         yun: c.yun, deng: c.deng, zu: c.zu }));
     });
-    const cnt = {};
-    cands.forEach(list => {
-      const set = new Set(list.map(c => c.ym));
-      set.forEach(u => { cnt[u] = (cnt[u] || 0) + 1; });
+    const chosen = cands.map(l => l[0] || null);
+    const cnt = {}, rcnt = {}, scnt = {};
+    chosen.forEach(cd => {
+      if (!cd) return;
+      if (cd.pan) cnt[cd.pan] = (cnt[cd.pan] || 0) + 1;
+      if (cd.ym) rcnt[cd.ym] = (rcnt[cd.ym] || 0) + 1;
+      if (cd.she) scnt[cd.she] = (scnt[cd.she] || 0) + 1;
     });
-    let top = "";
-    Object.keys(cnt).forEach(u => { if (!top || cnt[u] > cnt[top]) top = u; });
     return raw.map((it, i) => {
       const list = cands[i];
       if (!list.length) return { ch: it.ch, ym: "" };
-      let best = list.find(c => c.ym === top) || list[0];
-      return { ch: it.ch, ym: best.ym, yun: best.yun, deng: best.deng, zu: best.zu };
+      const self = chosen[i];
+      const fixed = !!(it.mark && it.mark.length >= 2);
+      if (!fixed && list.length > 1 && self){
+        cnt[self.pan] = Math.max(0, (cnt[self.pan] || 0) - 1);
+        rcnt[self.ym] = Math.max(0, (rcnt[self.ym] || 0) - 1);
+        scnt[self.she] = Math.max(0, (scnt[self.she] || 0) - 1);
+        let best = self, bs = -1;
+        list.forEach(cd => {
+          const ally = P3_SHE_ALLY[cd.she] || {};
+          let a = 0;
+          Object.keys(ally).forEach(k => { a += (scnt[k] || 0) * ally[k]; });
+          const s = (cnt[cd.pan] || 0) * 100 + (rcnt[cd.ym] || 0) * 5 +
+            (scnt[cd.she] || 0) * 3 + a;
+          if (s > bs){ bs = s; best = cd; }
+        });
+        cnt[self.pan] = (cnt[self.pan] || 0) + 1;
+        rcnt[self.ym] = (rcnt[self.ym] || 0) + 1;
+        scnt[self.she] = (scnt[self.she] || 0) + 1;
+        return { ch: it.ch, ym: best.ym, yun: best.yun, deng: best.deng, zu: best.zu };
+      }
+      return { ch: it.ch, ym: self ? self.ym : "",
+               yun: self ? self.yun : "", deng: self ? self.deng : "", zu: self ? self.zu : "" };
     });
   },
 
@@ -1165,13 +1196,11 @@ const P3 = {
     const st = this.stats;
     if (!st){ toast("先计算"); return; }
     const tri = this.rowMode === "group";
-    const HEAD = "f1ede3";
     const rows = [];
     rows.push(["韵离合指数表"]);
-    rows.push([{ v: "韵部", bg: HEAD }, { v: "字次", bg: HEAD }]
-      .concat(st.cols.map(c => ({ v: c.name, bg: HEAD }))));
+    rows.push(["韵部", "字次"].concat(st.cols.map(c => c.name)));
     st.rows.forEach((r, ri) => {
-      const line = [{ v: r.name, bg: HEAD }, { v: r.z, bg: HEAD }];
+      const line = [r.name, r.z];
       r.cells.forEach((cell, ci) => {
         if (tri && ci > ri)
           line.push(cell.O
