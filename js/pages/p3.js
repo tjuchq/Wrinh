@@ -1063,6 +1063,24 @@ const P3 = {
     return "background:rgb(" + c.join(",") + ");color:#2c2a25";
   },
 
+  /* 同一套三段色，返回不带 # 的 hex（供 Excel 单元格底色） */
+  colorHex(I){
+    if (I == null || isNaN(I)) return "";
+    if (I <= 50) return "fde9e9";
+    if (I >= 90) return "eeffff";
+    const R = [253, 233, 233], P = [238, 238, 255], B = [238, 255, 255];
+    const t = (I - 50) / 40;
+    let c;
+    if (t < 0.5){
+      const u = t * 2;
+      c = R.map((v, i) => Math.round(v + (P[i] - v) * u));
+    } else {
+      const u = (t - 0.5) * 2;
+      c = P.map((v, i) => Math.round(v + (B[i] - v) * u));
+    }
+    return c.map(v => v.toString(16).padStart(2, "0")).join("");
+  },
+
   /* ---------- 渲染 ---------- */
   renderPool(){
     const host = document.getElementById("p3-groups");
@@ -1146,18 +1164,25 @@ const P3 = {
   exportXlsx(){
     const st = this.stats;
     if (!st){ toast("先计算"); return; }
-    const mName = this.method === "trad" ? "传统法(朱晓农)" : "msoeg法";
     const tri = this.rowMode === "group";
+    const HEAD = "f1ede3";
     const rows = [];
-    rows.push([mName + " · 韵离合指数表（" +
-      (this.unit === "yunci" ? "韵次：相邻两韵脚相押" : "韵组：段内任意两韵脚") +
-      (tri ? "；左下＝自押/相押韵次，右上＝离合指数" : "") + "）"]);
-    rows.push(["韵部", "字次"].concat(st.cols.map(c => c.name)));
+    rows.push(["韵离合指数表"]);
+    rows.push([{ v: "韵部", bg: HEAD }, { v: "字次", bg: HEAD }]
+      .concat(st.cols.map(c => ({ v: c.name, bg: HEAD }))));
     st.rows.forEach((r, ri) => {
-      const line = [r.name, r.z];
+      const line = [{ v: r.name, bg: HEAD }, { v: r.z, bg: HEAD }];
       r.cells.forEach((cell, ci) => {
-        if (tri && ci > ri) line.push(cell.O ? Math.round(cell.I * 10) / 10 : "");
-        else line.push(cell.value || 0);
+        if (tri && ci > ri)
+          line.push(cell.O
+            ? { v: Math.round(cell.I * 10) / 10, bg: this.colorHex(cell.I) }
+            : { v: "—", bg: "fde9e9" });
+        else if (tri && ci === ri)
+          line.push({ v: cell.value || "", bg: "eeffff" });
+        else if (tri)
+          line.push({ v: cell.value || 0, bg: cell.O ? this.colorHex(cell.I) : "fde9e9" });
+        else
+          line.push({ v: cell.value || 0, bg: this.colorHex(cell.I) });
       });
       rows.push(line);
     });
@@ -1172,7 +1197,7 @@ const P3 = {
       { name: "离合指数表", rows },
       { name: "两两离合指数", rows: rows2 }
     ]);
-    downloadFile("押韵分析_" + mName + "_" + stamp() + ".xlsx", blob,
+    downloadFile("押韵分析_" + stamp() + ".xlsx", blob,
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   },
 
@@ -1180,8 +1205,7 @@ const P3 = {
     const st = this.stats;
     if (!st){ toast("先计算"); return; }
     const lines = [];
-    lines.push("韵离合指数表（" +
-      (this.method === "trad" ? "传统法·朱晓农" : "msoeg法") + "）");
+    lines.push("韵离合指数表");
     lines.push("韵部\t字次\t" + st.cols.map(c => c.name).join("\t"));
     st.rows.forEach(r => {
       const line = [r.name, r.z];
@@ -1218,7 +1242,7 @@ const P3 = {
 
     const mName = this.method === "trad" ? "传统法（朱晓农）" : "msoeg 法（Excel 原式）";
     g.fillStyle = "#2c2a25"; g.font = "600 22px serif";
-    g.fillText("韵离合指数表（" + mName + "）", W / 2, pad + 12);
+    g.fillText("韵离合指数表", W / 2, pad + 12);
 
     const x0 = pad, y0 = pad + titleH;
     const yStart = y0 + headH;

@@ -93,12 +93,37 @@ function crc32(u8){
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-function _xlsxSheetXml(rows){
+function _xlsxStylesXml(bgs){
+  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  return H + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="1"><font><sz val="11"/><name val="宋体"/></font></fonts>' +
+    '<fills count="' + (bgs.length + 1) + '">' +
+    '<fill><patternFill patternType="none"/></fill>' +
+    bgs.map(hex => '<fill><patternFill patternType="solid"><fgColor rgb="FF' +
+      hex.toUpperCase() + '"/><bgColor indexed="64"/></patternFill></fill>').join("") +
+    "</fills>" +
+    '<borders count="1"><border/></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="' + (bgs.length + 1) + '">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    bgs.map((_, i) => '<xf numFmtId="0" fontId="0" fillId="' + (i + 1) +
+      '" borderId="0" xfId="0" applyFill="1"/>').join("") +
+    "</cellXfs></styleSheet>";
+}
+
+function _xlsxSheetXml(rows, bgIndex){
   const cell = v => {
-    if (typeof v === "number" && isFinite(v))
-      return "<c><v>" + v + "</v></c>";
-    return '<c t="inlineStr"><is><t xml:space="preserve">' +
-      escXml(v == null ? "" : v) + "</t></is></c>";
+    const obj = (v && typeof v === "object") ? v : null;
+    const val = obj ? obj.v : v;
+    let s = "";
+    if (obj && obj.bg){
+      const hex = String(obj.bg).replace("#", "").toLowerCase();
+      if (bgIndex && bgIndex[hex] != null) s = ' s="' + bgIndex[hex] + '"';
+    }
+    if (typeof val === "number" && isFinite(val))
+      return "<c" + s + "><v>" + val + "</v></c>";
+    return '<c' + s + ' t="inlineStr"><is><t xml:space="preserve">' +
+      escXml(val == null ? "" : val) + "</t></is></c>";
   };
   const body = rows.map(r => "<row>" + r.map(cell).join("") + "</row>").join("");
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -156,6 +181,15 @@ function _zipStore(entries){
 
 function makeXlsx(sheets){
   const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  /* 收集单元格底色（{v,bg} 形式），生成 fills/styles */
+  const bgList = [];
+  const bgIndex = {};
+  sheets.forEach(s => s.rows.forEach(r => r.forEach(c => {
+    if (c && typeof c === "object" && c.bg){
+      const hex = String(c.bg).replace("#", "").toLowerCase();
+      if (!(hex in bgIndex)){ bgIndex[hex] = bgList.length + 1; bgList.push(hex); }
+    }
+  })));
   const entries = [];
   entries.push(["[Content_Types].xml",
     H + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -164,6 +198,7 @@ function makeXlsx(sheets){
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
     sheets.map((s, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) +
       '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("") +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
     "</Types>"]);
   entries.push(["_rels/.rels",
     H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -178,9 +213,13 @@ function makeXlsx(sheets){
     H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     sheets.map((s, i) => '<Relationship Id="rId' + (i + 1) +
       '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" ' +
-      'Target="worksheets/sheet' + (i + 1) + '.xml"/>').join("") + "</Relationships>"]);
+      'Target="worksheets/sheet' + (i + 1) + '.xml"/>').join("") +
+    '<Relationship Id="rId' + (sheets.length + 1) +
+    '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    "</Relationships>"]);
   sheets.forEach((s, i) =>
-    entries.push(["xl/worksheets/sheet" + (i + 1) + ".xml", _xlsxSheetXml(s.rows)]));
+    entries.push(["xl/worksheets/sheet" + (i + 1) + ".xml", _xlsxSheetXml(s.rows, bgIndex)]));
+  entries.push(["xl/styles.xml", _xlsxStylesXml(bgList)]);
   return _zipStore(entries);
 }
 
