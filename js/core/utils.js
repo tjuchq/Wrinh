@@ -69,7 +69,174 @@ function downloadFile(name, content, mime){
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-/* ---------- xlsx 生成（v0.8，零依赖：STORED zip + OOXML 最小结构） ----------
+/* 复制文本到剪贴板：优先 Clipboard API，失败回退 execCommand（file:// 也能用） */
+function copyText(text){
+  const fallback = () => {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try{ document.execCommand("copy"); }catch(e){ /* 忽略 */ }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    return navigator.clipboard.writeText(text).catch(fallback);
+  fallback();
+}
+
+/* ---------- 《廣韻》释义（data/广韵释义表.csv；来源 untPhesoca QYS4MCPDict） ---------- */
+const GLOSS_TABLE = "广韵释义表.csv";
+let _glossIndex = null;
+
+function glossRowsOf(ch){
+  const d = (typeof DataHub !== "undefined") ? DataHub.get(GLOSS_TABLE) : null;
+  if (!_glossIndex){
+    if (!d || !d.objects || !d.objects.length) return [];
+    const m = new Map();
+    d.objects.forEach(o => {
+      const c = (o["字頭"] || o["字"] || "").trim();
+      if (!c) return;
+      if (!m.has(c)) m.set(c, []);
+      m.get(c).push(o);
+    });
+    _glossIndex = m;
+  }
+  return _glossIndex.get(ch) || [];
+}
+
+/* 常见读音/判定值索引：释义弹窗等多处共用 */
+let _commonIdx = null, _judgeValIdx = null;
+function commonReadingOf(ch){
+  if (!_commonIdx || !_commonIdx.size){
+    const d = (typeof DataHub !== "undefined") ? DataHub.get("中古韵字判定表.csv") : null;
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const c = (o["字"] || "").trim(), p = (o["音韻地位"] || "").trim();
+      if (c && p && o["常见音"] === "1" && !m.has(c)) m.set(c, p);
+    });
+    if (m.size) _commonIdx = m;
+  }
+  return _commonIdx ? (_commonIdx.get(ch) || "") : "";
+}
+function judgeValOf(pos){
+  if (!_judgeValIdx || !_judgeValIdx.size){
+    const d = (typeof DataHub !== "undefined") ? DataHub.get("中古韵字判定表.csv") : null;
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const p = (o["音韻地位"] || "").trim(), v = (o["判定值"] || "").trim();
+      if (p && v && !m.has(p)) m.set(p, v);
+    });
+    if (m.size) _judgeValIdx = m;
+  }
+  return _judgeValIdx ? (_judgeValIdx.get(pos) || "") : "";
+}
+function sortGlossRows(ch, rows){
+  const common = commonReadingOf(ch);
+  const VAL = ["A", "AQ", "N", "NQ", "Q"];
+  return rows.slice().sort((a, b) => {
+    const pa = (a["切韻音系描述"] || "").trim();
+    const pb = (b["切韻音系描述"] || "").trim();
+    const ca = pa === common, cb = pb === common;
+    if (ca !== cb) return ca ? -1 : 1;
+    const va = VAL.indexOf(judgeValOf(pa)), vb = VAL.indexOf(judgeValOf(pb));
+    if (va !== vb) return (va < 0 ? 9 : va) - (vb < 0 ? 9 : vb);
+    return pa.localeCompare(pb, "zh");
+  });
+}
+
+function normFq(s){ return String(s || "").replace(/[切音\s]/g, ""); }
+
+function glossTextOf(o){
+  const a = (o["釋義"] || "").trim(), b = (o["王三釋義"] || "").trim();
+  return a && b ? a + "；" + b : (a || b);
+}
+function glossForReading(ch, fanqie){
+  const rows = glossRowsOf(ch);
+  if (!rows.length) return "";
+  const k = normFq(fanqie);
+  if (k){
+    const hit = rows.find(o => normFq(o["反切或直音"]) === k);
+    if (hit) return glossTextOf(hit);
+  }
+  return rows.length === 1 ? glossTextOf(rows[0]) : "";
+}
+
+async function ensureGlossLoaded(){
+  if (typeof DataHub === "undefined") return;
+  const d = DataHub.get(GLOSS_TABLE);
+  if (!d || !d.objects || !d.objects.length){
+    try{ await DataHub.load(GLOSS_TABLE); }catch(e){ /* 离线且快照缺表时静默 */ }
+  }
+  _glossIndex = null;
+}
+
+async function showGlossPopup(ch, ev, fanqie){
+  await ensureGlossLoaded();
+  const old = document.getElementById("gloss-pop");
+  if (old) old.remove();
+  const rows = sortGlossRows(ch, glossRowsOf(ch));
+  const key = normFq(fanqie);
+  const pop = document.createElement("div");
+  pop.id = "gloss-pop";
+  pop.style.cssText = "position:fixed;z-index:70;background:#fffdf6;border:1px solid #d8d2c4;" +
+    "border-radius:8px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.2);font-size:15px;" +
+    "line-height:1.7;max-width:min(560px,92vw);max-height:60vh;overflow:auto";
+  const body = rows.length
+    ? rows.map(o => {
+        const on = key && normFq(o["反切或直音"]) === key;
+        return '<div class="gloss-row' + (on ? " on" : "") + '">' +
+          '<div class="gloss-rh">' + esc(o["切韻音系描述"] || "") +
+          "（" + esc(o["反切或直音"] || "") + "）</div>" +
+          '<div class="gloss-tx">' + esc(glossTextOf(o) || "（无释文）") + "</div></div>";
+      }).join("")
+    : '<div class="mount-note">暂无《廣韻》释义（该字未收或数据未加载）。</div>';
+  pop.innerHTML =
+    '<div style="font-weight:bold;margin-bottom:4px">字「' + esc(ch) + "」释义" +
+    ' <button id="gloss-pop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
+    body;
+  document.body.appendChild(pop);
+  pop.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
+    window.innerWidth - (pop.offsetWidth + 24))) + "px";
+  pop.style.top = Math.max(8, Math.min((ev && ev.clientY) || 120,
+    window.innerHeight - (pop.offsetHeight + 24))) + "px";
+  pop.querySelector("#gloss-pop-close").onclick = () => pop.remove();
+  setTimeout(() => document.addEventListener("click", function close(){
+    pop.remove();
+    document.removeEventListener("click", close);
+  }), 0);
+}
+
+/* 移动端：长按模拟右击（派发 contextmenu），对全局生效 */
+(function installLongPressContextMenu(){
+  if (!("ontouchstart" in window)) return;
+  const DUR = 550, MOVE = 12;
+  let timer = null, sx = 0, sy = 0, target = null;
+  const clear = () => { if (timer){ clearTimeout(timer); timer = null; } };
+  document.addEventListener("touchstart", ev => {
+    if (ev.touches.length !== 1) return;
+    const t = ev.touches[0];
+    sx = t.clientX; sy = t.clientY; target = ev.target;
+    clear();
+    timer = setTimeout(() => {
+      timer = null;
+      if (!target || !target.dispatchEvent) return;
+      target.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: sx, clientY: sy, button: 2
+      }));
+    }, DUR);
+  }, { passive: true });
+  document.addEventListener("touchmove", ev => {
+    if (!timer) return;
+    const t = ev.touches[0];
+    if (!t || Math.abs(t.clientX - sx) > MOVE || Math.abs(t.clientY - sy) > MOVE) clear();
+  }, { passive: true });
+  document.addEventListener("touchend", clear, { passive: true });
+  document.addEventListener("touchcancel", clear, { passive: true });
+})();
+
+/* ---------- xlsx 生成（v8，零依赖：STORED zip + OOXML 最小结构） ----------
    makeXlsx([{name:"表名", rows:[[单元格,...],...]}]) → Blob（真 .xlsx，
    Excel/WPS 直接打开；单元格 string=文本、number=数值） */
 function escXml(s){
@@ -93,8 +260,11 @@ function crc32(u8){
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-function _xlsxStylesXml(bgs){
+function _xlsxStylesXml(bgs, bds, xfs){
   const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const side = (tag, on) => on
+    ? '<' + tag + ' style="medium"><color rgb="FF3F3A32"/></' + tag + '>'
+    : '<' + tag + "/>";
   return H + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     '<fonts count="1"><font><sz val="11"/><name val="宋体"/></font></fonts>' +
     '<fills count="' + (bgs.length + 1) + '">' +
@@ -102,24 +272,26 @@ function _xlsxStylesXml(bgs){
     bgs.map(hex => '<fill><patternFill patternType="solid"><fgColor rgb="FF' +
       hex.toUpperCase() + '"/><bgColor indexed="64"/></patternFill></fill>').join("") +
     "</fills>" +
-    '<borders count="1"><border/></borders>' +
+    '<borders count="' + (bds.length + 1) + '">' +
+    '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+    bds.map(k => '<border>' + side("left", k.includes("l")) + side("right", k.includes("r")) +
+      side("top", k.includes("t")) + side("bottom", k.includes("b")) +
+      '<diagonal/></border>').join("") +
+    "</borders>" +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="' + (bgs.length + 1) + '">' +
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-    bgs.map((_, i) => '<xf numFmtId="0" fontId="0" fillId="' + (i + 1) +
-      '" borderId="0" xfId="0" applyFill="1"/>').join("") +
+    '<cellXfs count="' + xfs.length + '">' +
+    xfs.map(xf => '<xf numFmtId="0" fontId="0" fillId="' + xf.fill + '" borderId="' + xf.border +
+      '" xfId="0"' + (xf.fill ? ' applyFill="1"' : "") +
+      (xf.border ? ' applyBorder="1"' : "") + "/>").join("") +
     "</cellXfs></styleSheet>";
 }
 
-function _xlsxSheetXml(rows, bgIndex){
+function _xlsxSheetXml(rows, styleOf){
   const cell = v => {
     const obj = (v && typeof v === "object") ? v : null;
     const val = obj ? obj.v : v;
-    let s = "";
-    if (obj && obj.bg){
-      const hex = String(obj.bg).replace("#", "").toLowerCase();
-      if (bgIndex && bgIndex[hex] != null) s = ' s="' + bgIndex[hex] + '"';
-    }
+    const idx = styleOf(v);
+    const s = idx ? ' s="' + idx + '"' : "";
     if (typeof val === "number" && isFinite(val))
       return "<c" + s + "><v>" + val + "</v></c>";
     return '<c' + s + ' t="inlineStr"><is><t xml:space="preserve">' +
@@ -181,15 +353,33 @@ function _zipStore(entries){
 
 function makeXlsx(sheets){
   const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  /* 收集单元格底色（{v,bg} 形式），生成 fills/styles */
-  const bgList = [];
-  const bgIndex = {};
-  sheets.forEach(s => s.rows.forEach(r => r.forEach(c => {
-    if (c && typeof c === "object" && c.bg){
-      const hex = String(c.bg).replace("#", "").toLowerCase();
-      if (!(hex in bgIndex)){ bgIndex[hex] = bgList.length + 1; bgList.push(hex); }
+  /* 收集单元格样式（{v,bg} 底色；{v,bd:{t,l,b,r}} 黑框），生成 fills/borders/cellXfs */
+  const bgs = [], bgIx = {}, bds = [], bdIx = {};
+  const xfs = [{ fill: 0, border: 0 }], xfIx = {};
+  const styleOf = c => {
+    let bg = "", bk = "", borderId = 0;
+    if (c && typeof c === "object"){
+      if (c.bg){
+        bg = String(c.bg).replace("#", "").toLowerCase();
+        if (!(bg in bgIx)){ bgIx[bg] = bgs.length + 1; bgs.push(bg); }
+      }
+      if (c.bd){
+        const b = c.bd;
+        bk = (b.t ? "t" : "") + (b.l ? "l" : "") + (b.b ? "b" : "") + (b.r ? "r" : "");
+      }
     }
-  })));
+    if (!bg && !bk) return 0;
+    if (bk){
+      if (!(bk in bdIx)){ bdIx[bk] = bds.length + 1; bds.push(bk); }
+      borderId = bdIx[bk];
+    }
+    const key = bg + "|" + bk;
+    if (!(key in xfIx)){
+      xfIx[key] = xfs.length;
+      xfs.push({ fill: bg ? bgIx[bg] : 0, border: borderId });
+    }
+    return xfIx[key];
+  };
   const entries = [];
   entries.push(["[Content_Types].xml",
     H + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -218,8 +408,8 @@ function makeXlsx(sheets){
     '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
     "</Relationships>"]);
   sheets.forEach((s, i) =>
-    entries.push(["xl/worksheets/sheet" + (i + 1) + ".xml", _xlsxSheetXml(s.rows, bgIndex)]));
-  entries.push(["xl/styles.xml", _xlsxStylesXml(bgList)]);
+    entries.push(["xl/worksheets/sheet" + (i + 1) + ".xml", _xlsxSheetXml(s.rows, styleOf)]));
+  entries.push(["xl/styles.xml", _xlsxStylesXml(bgs, bds, xfs)]);
   return _zipStore(entries);
 }
 
@@ -328,3 +518,31 @@ function renderDeps(page, el){
   zone.appendChild(note);
   page.deps.forEach(n => zone.appendChild(renderDataTable(n)));
 }
+
+/* ============================================================
+ * 拟音韵母各时代固定默认排序（用户 2026-12-03 给定五套全量）
+ * 页2/页3 一键分组与韵母池、页6 邻韵组与自选韵母清单均按此排序。
+ * ============================================================ */
+/* 汉字判定（含扩展 B 及以后：𣅝、𤜼 等） */
+const CJK_ONE_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}]/u;
+
+const YIN_ORD_BY_ERA_DEFAULT = {
+  "切韵": ["uŋ","oŋ","oˤŋ","e","i","ɨ","ɨj","ə","o","ej","ɑj","eˤ","eˤj","aˤj","əj",
+    "in","ɨn","un","ən","ɑn","aˤn","eˤn","en","əw","aˤw","ew","ɑ","aˤ","a","ɑŋ","aˤŋ","aŋ",
+    "eˤŋ","eŋ","ɨŋ","əŋ","u","iw","im","əm","ɑm","aˤm","eˤm","em","uk","ok","oˤk",
+    "it","ɨt","ut","ət","ɑt","aˤt","eˤt","et","ɑk","aˤk","ak","eˤk","ek","ɨk","ək",
+    "ip","əp","ɑp","aˤp","eˤp","ep"],
+  "盛唐": ["ɨwŋ","uŋ","aˤwŋ","ie","i","ɨj","ɨ","u","ej","ɑj","aˤj","əj","in","ɨn","un","ən",
+    "ɑn","aˤn","en","ɑw","aˤw","ew","ɑ","aˤ","a","ɑŋ","aŋ","aˤŋ","eŋ","ɨŋ","ɨw","im",
+    "ɑm","aˤm","em","əm","ɨwk","uk","aˤwk","it","ɨt","ut","ət","ɑt","aˤt","et",
+    "ɑk","ak","aˤk","ek","ɨk","ip","ɑp","aˤp","ep","əp"],
+  "韵图": ["ɨwŋ","uŋ","ɑŋ","aˤwŋ","i","ɨ","u","ɛj","ɑj","aˤj","in","un","ɨn","ɑn","aˤn","ɛn",
+    "ɑw","aˤw","ɛw","ɑ","aˤ","a","ɛŋ","ɛˤŋ","ɨŋ","ɨw","im","ɑm","aˤm","ɛm","ɨwk","uk",
+    "ɑk","aˤwk","it","ut","ɨt","ɑt","aˤt","ɛt","ɛk","ɛˤk","ɨk","ip","ɑp","aˤp","ɛp"],
+  "北宋": ["uŋ","ɑŋ","aŋ","i","yj","ɨ","uj","ɯ","u","ɑj","aj","in","yn","ɨn","un","ɑn","an","ɛn",
+    "ɑw","aw","ɛw","ʌ","a","iŋ","yjŋ","iˤŋ","ɨjŋ","iw","ɨw","im","ɨm","ɑm","am","ɛm",
+    "uk","ɑwk","awk","it","yt","ɨt","ut","ɑt","at","ɛt","ik","yjk","iˤk","ɨjk","ip","ɨp","ɑp","ap","ɛp"],
+  "金蒙": ["uŋ","aŋ","i","yj","ɨ","uj","u","aj","in","yn","ɨn","un","ɔn","an","ɛn","aw","ɛw",
+    "ʌ","ɔ","a","ɛ","iŋ","yŋ","ɨŋ","iw","ɨw","im","ɨm","am","ɛm","uʔ","awʔ","iʔ","yʔ",
+    "yjʔ","ɨʔ","ɨjʔ","ajʔ","ʌʔ","ɔʔ","aʔ","ɛʔ"],
+};

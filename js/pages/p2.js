@@ -1,6 +1,6 @@
 "use strict";
 /* ================================================================
- * js/pages/p2.js —— 页2 · 韵脚力导向图（v0.8）
+ * js/pages/p2.js —— 页2 · 韵脚力导向图（v8）
  * ----------------------------------------------------------------
  * 机理（参照力导向图通用定义与用户参考图）：
  *   - 模拟节点间引力（边=弹簧，相押次数越多越强、越短）与斥力，
@@ -8,10 +8,10 @@
  *   - 节点 = 韵脚字（纯文字、无边框无底色），两种尺寸模式可切换；
  *   - 画布长宽可自定义（宽 0 = 自动铺满面板）。
  *
- * v0.8：① 韵母归一（恢复韵目制，仅東一三/庚二三/麻二三/歌一三带切韵等）；
+ * v8：① 韵母归一（恢复韵目制，仅東一三/庚二三/麻二三/歌一三带切韵等）；
  *   ② 导出改真 .xlsx（零依赖 zip+OOXML）；③ 单字改色=图内单击选字或手动输入，
  *   繁简/异体都认；④ 双击节点显示包含该字的韵段。
- * v0.7：
+ * v7：
  *   - 韵母细化到「韻+等」：东一/东三、庚二/庚三、麻二/麻三视为不同韵母；
  *     节点自带 n.ym（页1读音直取/粘贴标识「字[韻+等+聲]」解析/判定表回查）；
  *   - 韵母池/一键按摄：摄→韵目按 TshetUinh 韻到攝（内置）；
@@ -25,21 +25,23 @@
 const P2Graph = {
   nodes: [], links: [],
   colorMap: {}, groupColors: {},
-  manualColors: {},                // 单字手动改色（v0.6）：key -> css 颜色；重建图形后仍生效
-  manualGroup: { cluster: {}, yunmu: {} },  // v0.7 单字改组：
+  manualColors: {},                // 单字手动改色（v6）：key -> css 颜色；重建图形后仍生效
+  manualYm: {},                    // 未赋韵母人工指定：key -> 韵母（重建后仍生效）
+  manualGroup: { cluster: {}, yunmu: {} },  // v7 单字改组：
                                    //   cluster: key -> 参照字key（跟随其所在组）
                                    //   yunmu:   key -> 韵母组名（直接指定组）
-  manualNames: {},                 // v0.9 聚类组名（组首字key -> 自定义名）
+  manualNames: {},                 // v9 聚类组名（组首字key -> 自定义名）
   src: "p1",                       // p1 | paste | csv（当前图形来源）
   EXAMPLE2: "示例/力导向韵段.txt",  // 示例韵段（默认数据）
   manual: false,                   // 用户手动选过来源后，数据热更新不再自动覆盖
-  colorMode: "none",               // none=不着色(默认) | cluster=按聚类 | yunmu=按切韵韵母
+  colorMode: "none",               // none=不着色(默认) | cluster=按聚类 | yunmugroup=按切韵韵母 | yin=按拟音
+  yinEra: "切韵",                  // 按拟音着色：切韵|盛唐|韵图|北宋|金蒙
   mergeSame: false,                // 同字异音合并为同一字（默认分字）
   k: 5,                            // 聚类数（着色/导出分组用，球形 k-means）
   linkMode: "seq",                 // seq=顺次连接（默认） | pair=两两连接
   size: { w: 0, h: 800 },          // 画布尺寸（w=0 表示自动铺满面板）
-  mode: "uniform",                 // "uniform"=所有字等大（v0.9 默认） | "freq"=频率高者大
-  fontScale: 1,                    // v0.9 字号整体缩放系数（两种字体模式下都可用）
+  mode: "uniform",                 // "uniform"=所有字等大（v9 默认） | "freq"=频率高者大
+  fontScale: 1,                    // v9 字号整体缩放系数（两种字体模式下都可用）
   alpha: 0, raf: 0,
   view: { x: 0, y: 0, k: 1 },
   drag: null,
@@ -95,16 +97,18 @@ const P2Graph = {
     return (this.mergeSame || !val) ? ch : ch + "·" + val;
   },
 
-  /* v0.8 韵母归一：恢复韵目制——仅多等韵 東(一三)/庚(二三)/麻(二三)/歌(一三)
+  /* v8 韵母归一：恢复韵目制——仅多等韵 東(一三)/庚(二三)/麻(二三)/歌(一三)
      带切韵等（東一/東三、庚二/庚三、麻二/麻三、歌一/歌三），其余只按韵目。
      用户 2026-10-19 指定（全韻+等版视觉过乱）。 */
   NORM_YM_DENG: { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" },
   normYm(ym){
     if (!ym) return "";
-    const y = ym[0], deng = ym.slice(1);
+    const y = ym[0];
+    let deng = ym.slice(1);
+    if (y === "麻" && deng === "四") deng = "三";   // 用户指定：爹的麻四视同麻三
     const allow = this.NORM_YM_DENG[y];
     if (!allow) return y;                       // 非多等韵：只按韵目
-    return (deng && allow.includes(deng)) ? ym : y + (deng || "");
+    return (deng && allow.includes(deng)) ? y + deng : y + (deng || "");
   },
 
   /* 「韻+等+聲」韵母标识解析（页1多音字标识 思[之三平] 的括号内容）：
@@ -124,9 +128,9 @@ const P2Graph = {
   buildFromSegs(segs, meta){
     const pair = new Map();
     const ymByKey = {};   // key -> 韵母（着色/导出用；同 key 多段以首见为准）
-    this._hueSeed = Math.random() * 360;   // v0.9：重新生成图形换一组色相
-    this.segsData = segs;   // v0.8：原始韵段（双击节点显示含该字的韵段用）
-    this.segsMeta = meta || segs.map((_, i) => ({ idx: i }));   // v0.10 段元数据（回写定位）
+    this._hueSeed = Math.random() * 360;   // v9：重新生成图形换一组色相
+    this.segsData = segs;   // v8：原始韵段（双击节点显示含该字的韵段用）
+    this.segsMeta = meta || segs.map((_, i) => ({ idx: i }));   // v10 段元数据（回写定位）
     let used = 0;
     for (const seg of segs){
       /* 段内去重（同一位置重复出现的同音字只算一次），保持出现顺序 */
@@ -136,7 +140,7 @@ const P2Graph = {
         const key = this.keyOf(it.ch, it.val);
         if (seen.has(key)) continue;
         seen.add(key);
-        /* 韵目解析优先级（v0.9d）：页1提供 → 完整标识「麻三上/之平」解析 →
+        /* 韵目解析优先级（v9d）：页1提供 → 完整标识「麻三上/之平」解析 →
            单韵目字（旧式）→ 判定值回查 → 字首韵母 */
         let ym = it.ym || "";
         if (!ym && it.val){
@@ -152,7 +156,7 @@ const P2Graph = {
           const y1 = this.yunmu1[it.ch];
           if (y1) ym = y1;
         }
-        ym = this.normYm(ym);   // v0.8 归一：仅東庚麻歌带等
+        ym = this.normYm(ym);   // v8 归一：仅東庚麻歌带等
         if (!(key in ymByKey) && ym) ymByKey[key] = ym;
         seq.push({ key, ch: it.ch, val: it.val || "", ym });
       }
@@ -207,7 +211,7 @@ const P2Graph = {
   },
 
   /* 来源1（推荐）：页1当前处理结果（含读音）。
-     v0.6：走 P1.exportSegs()——自动遵循页1筛选（显示=导出），
+     v6：走 P1.exportSegs()——自动遵循页1筛选（显示=导出），
      多音字带选定读音的韵目，页2着色/分组可直接用 */
   buildFromP1(){
     if (typeof P1 === "undefined" || !P1.state || !P1.state.results ||
@@ -261,7 +265,21 @@ const P2Graph = {
             });
           }
         }
+        if (it.pos){
+          const hit = cands.find(c => c.s === it.pos) || null;
+          if (hit){
+            it.val = this.sToMark(hit.s);
+            return { it, cands, chosen: hit, fixed: true };
+          }
+        }
         if (it.val){
+          if (parseStatus(it.val)){
+            const hit = cands.find(c => c.s === it.val) || null;
+            if (hit){
+              it.val = this.sToMark(hit.s);
+              return { it, cands, chosen: hit, fixed: true };
+            }
+          }
           const hit = cands.find(c => this.sToMark(c.s) === it.val) || null;
           return { it, cands, chosen: hit, fixed: true };
         }
@@ -289,6 +307,12 @@ const P2Graph = {
               (scnt[cd.she] || 0) * 3 + a;
             if (s > bs){ bs = s; best = cd; }
           });
+          if (best && bs <= 0){
+            const cp = (typeof P1 !== "undefined" && P1.commonReading)
+              ? P1.commonReading(x.it.ch) : "";
+            const cc = x.cands.find(c => c.s === cp);
+            if (cc) best = cc;
+          }
           if (best) x.it.val = this.sToMark(best.s);
         }
         if (!x.fixed && x.cands.length === 1){
@@ -304,10 +328,10 @@ const P2Graph = {
   /* 行 → [{ch, val}]：识别「字[判定值]」读音标识（页1复制输出带）；无标识 val="" */
   parseLineTokens(line){
     const out = [];
-    const re = /([\u3400-\u9fff\uf900-\ufaff])(?:\[([^\[\]]*)\])?/g;
+    const re = /([\u3400-\u9fff\uf900-\ufaff])(?:\[([^\[\]]*)\])?(?:\(([^()]*)\))?/g;
     let m;
     while ((m = re.exec(line))){
-      out.push({ ch: m[1], val: m[2] || "" });
+      out.push({ ch: m[1], val: m[2] || "", pos: m[3] || "" });
     }
     return out;
   },
@@ -540,7 +564,7 @@ const P2Graph = {
       if (!best || score > best.score) best = { a, rest, comp, nc, score, ridx };
     }
     if (!best) return null;
-    /* 分量号 -> 节点数组（v0.6 修复：此前 byComp 未定义，割点分割会报错） */
+    /* 分量号 -> 节点数组（v6 修复：此前 byComp 未定义，割点分割会报错） */
     const byComp = {};
     best.rest.forEach((n, i) => {
       (byComp[best.comp[i]] = byComp[best.comp[i]] || []).push(n);
@@ -611,7 +635,7 @@ const P2Graph = {
     toast("已导出图片（PNG，白底）");
   },
 
-  /* 力关联数据导出（v0.8 改 .xlsx；按着色模式区分）：
+  /* 力关联数据导出（v8 改 .xlsx；按着色模式区分）：
      - 按聚类：节点表含 聚类组/组大小（单字改组后的结果）；
      - 按韵母组：节点表含 韵部(韻)/攝/韵母/韵母组（含单字改组），无聚类信息；
      - 不着色：无分组/韵母相关信息；
@@ -642,7 +666,7 @@ const P2Graph = {
         nodeRows.push([disp(n), n.val || "", this.yunmuOf(n),
           gOf.get(n.key) + 1, groups[gOf.get(n.key)].length, n.freq, nbOf(n)]);
       });
-    } else if (this.colorMode === "yunmugroup"){
+    } else if (this.colorMode === "yunmugroup" || this.colorMode === "yin"){
       /* 韵母组：韵部(韻)/攝/韵母/韵母组（含单字改组），无聚类信息 */
       if (!this.yunmu1) this.buildYunmuMap();
       if (!this.yunmuGroups) this.buildYunmuGroups();
@@ -686,11 +710,11 @@ const P2Graph = {
                 { name: "连接明细", rows: linkRows }]));
     toast("已导出关联数据（.xlsx；" +
       (this.colorMode === "cluster" ? "聚类分组" :
-       this.colorMode === "yunmugroup" ? "韵部与韵母组" : "节点表") +
+       this.colorMode === "yunmugroup" || this.colorMode === "yin" ? "韵部与韵母组" : "节点表") +
       " + 连接明细）");
   },
 
-  /* ---------- 离散取色（v0.10）：OKLCH 感知均匀空间贪心分配 ----------
+  /* ---------- 离散取色（v10）：OKLCH 感知均匀空间贪心分配 ----------
      第 1 色随机起始（_hueSeed，重新生成图形时重置→颜色不固定）；
      色相上逐度扫描取「与已用色最小角距」最大者（OKLCH 色相符合人眼感知，
      比 HSV 均匀）；明度/彩度按序交替增加第二维区分；
@@ -739,11 +763,295 @@ const P2Graph = {
   /* 节点的切韵韵目：节点自带（页1读音/粘贴标识解析所得）优先，
      回退判定表映射（分字用 字·判定值，合并用 字首韵） */
   yunmuOf(n){
-    return n.ym || (this.yunmu1 ? this.yunmu1[n.ch] : "") ||
+    if (this.colorMode === "yin") return this.yinYmOf(n);
+    return (this.manualYm && this.manualYm[n.key]) || n.ym ||
+      (this.yunmu1 ? this.yunmu1[n.ch] : "") ||
       (!this.mergeSame && this.yunmu2 ? this.yunmu2[n.key] : "") || "";
   },
 
-  /* ---------- 聚类分组（v0.7）：自动割点分割 + 单字手动挪组 ----------
+  /* 按拟音着色：字(+读音标记/判定值) → 该时代韵母（去声调） */
+  buildYinYm(){
+    const era = this.yinEra || "切韵";
+    const yt = DataHub.get("中古拟音表.csv");
+    const em = new Map();
+    ((yt && yt.objects) || []).forEach(o => em.set(o["字"] + "|" + o["音韻地位"], o));
+    const jd = DataHub.get("中古韵字判定表.csv");
+    const m1 = {}, m2 = {}, m3 = {}, stByMark = {}, stFirst = {};
+    ((jd && jd.objects) || []).forEach(o => {
+      const ch = o["字"]; if (!ch) return;
+      const y = em.get(ch + "|" + o["音韻地位"]);
+      let v = y ? (y[era + "韵母"] || "") : "";
+      v = v.split(" / ")[0].replace(/（[^）]*）/g, "");   // 两读统一取前者（去括号/地名）
+      v = v.replace(/[˥˦˧˨˩]+/g, "");
+      if (era === "切韵") v = v.replace(/[ʔh]$/, "");
+      if (!v) return;
+      if (!(ch in m1)) m1[ch] = v;
+      const k2 = ch + "·" + (o["判定值"] || "");
+      if (!(k2 in m2)) m2[k2] = v;
+      /* 读音标记（頁1 sToMark 同规则，如「東一平」「唐平」）→ 的精确回查 */
+      const st = o["音韻地位"] || "";
+      const mk = this.sToMark(st);
+      if (mk){
+        const k3 = ch + "·" + mk;
+        if (!(k3 in m3)) m3[k3] = v;
+        if (!(k3 in stByMark)) stByMark[k3] = st;
+      }
+      if (!(ch in stFirst)) stFirst[ch] = st;
+    });
+    this.yinYm1 = m1; this.yinYm2 = m2; this.yinYm3 = m3; this.yinYmEra = era;
+    this.yinEm = em; this.yinStByMark = stByMark; this.yinStFirst = stFirst;
+  },
+  /* 双读变体选择表：页2/页3 共用，独立于页1（页1 只管音韻地位）；键=字|音韻地位|时代 */
+  pickStore(){
+    const g = (typeof globalThis !== "undefined") ? globalThis : window;
+    g.__YIN_PICKS__ = g.__YIN_PICKS__ || {};
+    return g.__YIN_PICKS__;
+  },
+  /* 变体选择改动后，让页3 立即重绘（不经过页1） */
+  syncPickToP3(){
+    if (typeof P3 !== "undefined" && P3.segs && P3.segs.length){
+      try{ P3.refreshAfterPick(); }catch(e){ /* 页3 未就绪时忽略 */ }
+    }
+  },
+  /* 确保当前时代的拟音索引就绪（改读音菜单/变体查询用） */
+  ensureYin(){
+    const era = this.yinEra || "切韵";
+    if (!this.yinEm || this.yinYmEra !== era) this.buildYinYm();
+  },
+  /* 节点当前读音对应的音韻地位（读音标记 → 该字首条） */
+  yinStatusOf(n){
+    if (!n) return "";
+    this.ensureYin();
+    if (n.val && this.yinStByMark && this.yinStByMark[n.ch + "·" + n.val])
+      return this.yinStByMark[n.ch + "·" + n.val];
+    return (this.yinStFirst && this.yinStFirst[n.ch]) || "";
+  },
+  /* 某读音在所选时代的全部拟音（全串，含声调；地名以空格显示；用于改读音菜单） */
+  yinVariantRaw(ch, status){
+    this.ensureYin();
+    const era = this.yinEra || "切韵";
+    const row = this.yinEm && this.yinEm.get(ch + "|" + status);
+    const raw = row ? (row[era + "拟音"] || "") : "";
+    if (!raw) return [];
+    return raw.split(" / ").map(s => s.replace(/（([^）]*)）/g, " $1").trim());
+  },
+  /* 某读音的指定变体 → 去声调韵母（与默认「前者」同口径） */
+  yinPickValue(ch, status, k){
+    this.ensureYin();
+    const era = this.yinEra || "切韵";
+    const row = this.yinEm && this.yinEm.get(ch + "|" + status);
+    if (!row) return "";
+    const parts = (row[era + "韵母"] || "").split(" / ");
+    let v = parts[k] || parts[0] || "";
+    v = v.replace(/（[^）]*）/g, "").replace(/[˥˦˧˨˩]+/g, "");
+    if (era === "切韵") v = v.replace(/[ʔh]$/, "");
+    return v;
+  },
+  yinYmOf(n){
+    const era = this.yinEra || "切韵";
+    if (this.yinYmEra !== era || !this.yinYm2) this.buildYinYm();
+    const st = this.yinStatusOf(n);
+    if (st){
+      const pick = this.pickStore()[n.ch + "|" + st + "|" + era];
+      if (pick != null){
+        const pv = this.yinPickValue(n.ch, st, pick);
+        if (pv) return pv;
+      }
+    }
+    return this.yinYm2[n.key] || this.yinYm3[n.key] || this.yinYm1[n.ch] || "";
+  },
+  /* 拟音/拉丁系取值用 P5 同款衬线 IPA 字体（.yin）；中文韵目/摄名不加 */
+  ipaCls(s){
+    return /^[\u3400-\u9fff]/.test(s || "") ? "" : " yin";
+  },
+  /* 拟音模式一键分组：当前图形涉及的每个拟音韵母各成一组（可再拖拽合并） */
+  presetYinGroups(){
+    if (!this.yinYm2) this.buildYinYm();
+    const set = new Set();
+    this.nodes.forEach(n => {
+      const y = this.yinYmOf(n);
+      if (y) set.add(y);
+    });
+    const items = [...set].sort((a, b) => this.yinOrdCmp(a, b));
+    this.yunmuGroups = items.map(y => ({ name: y, items: [y] }));
+  },
+  /* 拟音韵母 → 摄（按判定表逐行归属计数取主摄；每时代缓存一次） */
+  buildYinSheMap(){
+    const era = this.yinEra || "切韵";
+    this._yinSheCache = this._yinSheCache || {};
+    if (this._yinSheCache[era]) return this._yinSheCache[era];
+    const jd = DataHub.get("中古韵字判定表.csv");
+    if (!jd || !jd.objects) return null;
+    const yt = DataHub.get("中古拟音表.csv");
+    const em = new Map();
+    ((yt && yt.objects) || []).forEach(o => em.set(o["字"] + "|" + o["音韻地位"], o));
+    const counts = {};
+    jd.objects.forEach(o => {
+      const ch = o["字"]; if (!ch) return;
+      const y = em.get(ch + "|" + o["音韻地位"]);
+      let v = y ? (y[era + "韵母"] || "") : "";
+      v = v.split(" / ")[0].replace(/（[^）]*）/g, "");   // 两读统一取前者（去括号/地名）
+      v = v.replace(/[˥˦˧˨˩]+/g, "");
+      if (era === "切韵") v = v.replace(/[ʔh]$/, "");
+      const she = (o["攝"] || "").trim();
+      if (!v || !she) return;
+      const c = counts[v] = counts[v] || {};
+      c[she] = (c[she] || 0) + 1;
+    });
+    const map = {};
+    const order = Object.keys(this.YUNMU2SHE);   // 摄序，平票时靠前者优先
+    Object.keys(counts).forEach(v => {
+      const c = counts[v];
+      const best = Object.keys(c).sort((a, b) =>
+        (c[b] - c[a]) || (order.indexOf(a) - order.indexOf(b)))[0];
+      if (best) map[v] = best;
+    });
+    this._yinSheCache[era] = map;
+    return map;
+  },
+    /* 各时代拟音韵母固定排序（表在 utils.js：YIN_ORD_BY_ERA_DEFAULT，五套全量） */
+  YIN_ORD_BY_ERA: YIN_ORD_BY_ERA_DEFAULT,
+  /* 拟音韵母 → 主「韵目|等|呼|舒入」键（按字行计数取多数；每时代缓存） */
+  yinOrdKeyMap(era){
+    era = era || this.yinEra || "切韵";
+    this._yinOrdCache = this._yinOrdCache || {};
+    if (this._yinOrdCache[era]) return this._yinOrdCache[era];
+    this.ensureYin();
+    const jd = DataHub.get("中古韵字判定表.csv");
+    if (!jd || !jd.objects || !this.yinEm) return null;
+    const counts = {}, sheCnt = {};
+    jd.objects.forEach(o => {
+      const ch = o["字"]; if (!ch) return;
+      const y = this.yinEm.get(ch + "|" + o["音韻地位"]);
+      let v = y ? (y[era + "韵母"] || "") : "";
+      v = v.split(" / ")[0].replace(/（[^）]*）/g, "");
+      v = v.replace(/[˥˦˧˨˩]+/g, "");
+      if (era === "切韵") v = v.replace(/[ʔh]$/, "");
+      const yun = (o["韻"] || "").trim(), deng = (o["等"] || "").trim();
+      if (!v || !yun) return;
+      const hu = (o["呼"] || "").trim() || "-";
+      const ru = o["聲"] === "入";
+      const k = yun + "|" + deng + "|" + hu + "|" + (ru ? "入" : "舒");
+      const c = counts[v] = counts[v] || {};
+      c[k] = (c[k] || 0) + 1;
+      const she = (o["攝"] || "").trim();
+      if (she){
+        const sc = sheCnt[v] = sheCnt[v] || {};
+        sc[she] = (sc[she] || 0) + 1;
+      }
+    });
+    const map = {};
+    const HUO = ["開", "-", "合"];
+    Object.keys(counts).forEach(v => {
+      const c = counts[v];
+      const best = Object.keys(c).sort((a, b) => {
+        const d = c[b] - c[a];
+        if (d) return d;
+        const [ya, da, ha, ra] = a.split("|"), [yb, db, hb, rb] = b.split("|");
+        const iy = this.CQ_YUN_ORDER.indexOf(ya) - this.CQ_YUN_ORDER.indexOf(yb);
+        if (iy) return iy;
+        const id = "一二三四".indexOf(da) - "一二三四".indexOf(db);
+        if (id) return id;
+        const ih = HUO.indexOf(ha) - HUO.indexOf(hb);
+        if (ih) return ih;
+        return ra === "舒" ? -1 : 1;
+      })[0];
+      const [yun, deng, hu, ru] = best.split("|");
+      const yi = this.CQ_YUN_ORDER.indexOf(yun);
+      const sc = sheCnt[v] || {};
+      const sheOrder = Object.keys(this.YUNMU2SHE);
+      const she = Object.keys(sc).sort((a, b) =>
+        (sc[b] - sc[a]) || (sheOrder.indexOf(a) - sheOrder.indexOf(b)))[0] || "";
+      map[v] = { y: yi < 0 ? 999 : yi, d: Math.max(0, "一二三四".indexOf(deng)),
+                 yun, deng, she, key: yun + "|" + deng + "|" + hu, ru: ru === "入" };
+    });
+    this._yinOrdCache[era] = map;
+    return map;
+  },
+  /* 由北宋固定序列建立模板：主键/韵等键 → 名次（供其他时代近似排序） */
+  yinTemplate(){
+    if (this._yinTpl) return this._yinTpl;
+    const list = (this.YIN_ORD_BY_ERA || {})["北宋"] || [];
+    const km = this.yinOrdKeyMap("北宋") || {};
+    const exact = {}, yd = {}, sh = {};
+    list.forEach((v, i) => {
+      const k = km[v];
+      if (!k) return;
+      const ru = k.ru ? "入" : "舒";
+      const e = k.key + "|" + ru;
+      if (!(e in exact)) exact[e] = i;
+      const y2 = k.yun + "|" + k.deng + "|" + ru;
+      if (!(y2 in yd)) yd[y2] = i;
+      if (k.she){
+        const s2 = k.she + "|" + ru;
+        if (!(s2 in sh)) sh[s2] = i;
+      }
+    });
+    this._yinTpl = { exact, yd, sh };
+    return this._yinTpl;
+  },
+  /* 拟音韵母排序：本时代有固定序列用序列；否则按北宋模板近似，再退回切韵韵序 */
+  yinOrdCmp(a, b){
+    const era = this.yinEra || "切韵";
+    const list = (this.YIN_ORD_BY_ERA || {})[era] || [];
+    const ia = list.indexOf(a), ib = list.indexOf(b);
+    if (ia >= 0 || ib >= 0){
+      const d = (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+      if (d) return d;
+    } else {
+      const km = this.yinOrdKeyMap(era) || {};
+      const tpl = this.yinTemplate();
+      const pos = v => {
+        const k = km[v];
+        if (!k) return 9999;
+        const ru = k.ru ? "入" : "舒";
+        const e = k.key + "|" + ru;
+        if (e in tpl.exact) return tpl.exact[e];
+        const y2 = k.yun + "|" + k.deng + "|" + ru;
+        if (y2 in tpl.yd) return tpl.yd[y2];
+        if (k.she && ((k.she + "|" + ru) in tpl.sh)) return tpl.sh[k.she + "|" + ru];
+        return 9999;
+      };
+      const d = pos(a) - pos(b);
+      if (d) return d;
+    }
+    const m = this.yinOrdKeyMap(era) || {};
+    const A = m[a] || { y: 999, d: 9 }, B = m[b] || { y: 999, d: 9 };
+    return (A.y - B.y) || (A.d - B.d) || (a < b ? -1 : a > b ? 1 : 0);
+  },
+  /* 拟音模式一键按摄分组：拟音韵母按其主摄归组；mergeClose 合并江宕/止蟹/梗曾 */
+  presetYinSheGroups(mergeClose){
+    const map = this.buildYinSheMap();
+    if (!map){ toast("拟音数据未就绪"); return; }
+    const mergeMap = mergeClose
+      ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
+    const involved = new Set();
+    this.nodes.forEach(n => {
+      const y = this.yinYmOf(n);
+      if (y) involved.add(y);
+    });
+    const byKey = {};
+    involved.forEach(v => {
+      const she = map[v];
+      if (!she) return;
+      const key = (mergeMap && mergeMap[she]) || she;
+      (byKey[key] = byKey[key] || []).push(v);
+    });
+    const order = Object.keys(this.YUNMU2SHE);
+    const sheIdx = name => {
+      if (name === "江宕") return order.indexOf("江");
+      if (name === "止蟹") return order.indexOf("止");
+      if (name === "梗曾") return order.indexOf("梗");
+      return order.indexOf(name);
+    };
+    const keys = Object.keys(byKey).sort((a, b) => sheIdx(a) - sheIdx(b));
+    this.yunmuGroups = keys.map(k => ({
+      name: k,
+      items: byKey[k].sort((a, b) => this.yinOrdCmp(a, b))
+    }));
+  },
+
+  /* ---------- 聚类分组（v7）：自动割点分割 + 单字手动挪组 ----------
      manualGroup.cluster: key -> 参照字 key（该字跟随参照字所在组）；
      着色与导出共用同一结果（导出即所见）。 */
   clusterGroups(){
@@ -768,7 +1076,7 @@ const P2Graph = {
     return groups;
   },
 
-  /* 聚类组显示名（v0.9）：用户改名（manualNames，锚=组首字key）优先，
+  /* 聚类组显示名（v9）：用户改名（manualNames，锚=组首字key）优先，
      否则默认「组N（M字）」 */
   clusterGroupName(g, gi){
     const custom = g.length && this.manualNames[g[0].key];
@@ -788,11 +1096,15 @@ const P2Graph = {
         g.forEach(n => { this.colorMap[n.key] = cols[gi]; });
         this.groupColors[this.clusterGroupName(g, gi)] = cols[gi];
       });
-    } else if (this.colorMode === "yunmugroup"){
-      /* 按切韵韵母组着色：韵母=韻+等（东一/东三不同韵母）；
-         分组面板决定 韵母 → 组 → 颜色；manualGroup.yunmu 单字覆盖；未分组不着色 */
-      if (!this.yunmu1) this.buildYunmuMap();
-      if (!this.yunmuGroups) this.buildYunmuGroups();
+    } else if (this.colorMode === "yunmugroup" || this.colorMode === "yin"){
+      /* 按切韵/拟音韵母组着色：分组面板决定 韵母 → 组 → 颜色；单字覆盖；未分组不着色 */
+      if (this.colorMode === "yunmugroup"){
+        if (!this.yunmu1) this.buildYunmuMap();
+        if (!this.yunmuGroups) this.buildYunmuGroups();
+      } else {
+        if (!this.yinYm2) this.buildYinYm();
+        if (!this.yunmuGroups) this.yunmuGroups = [];
+      }
       const gOf = {};
       this.yunmuGroups.forEach((g, gi) => {
         g.items.forEach(y => { gOf[y] = gi; });
@@ -821,7 +1133,7 @@ const P2Graph = {
     }
   },
 
-  /* 字 → 切韵韵母（v0.8 归一：仅東庚麻歌带切韵等，其余纯韵目）；
+  /* 字 → 切韵韵母（v8 归一：仅東庚麻歌带切韵等，其余纯韵目）；
      韵母切韵序按中古音韵地位表行序 */
   buildYunmuMap(){
     const d1 = DataHub.get("中古韵字判定表.csv");
@@ -854,6 +1166,10 @@ const P2Graph = {
     效: "蕭宵肴豪", 果: "歌", 假: "麻", 宕: "陽唐", 梗: "庚耕清青",
     曾: "蒸登", 流: "尤侯幽", 深: "侵", 咸: "覃談鹽添咸銜嚴凡",
   },
+  /* 切韵韵目序（拟音韵母一键分组/韵母池按它排） */
+  CQ_YUN_ORDER: ["東","冬","鍾","江","支","脂","之","微","魚","虞","模","齊","佳","皆","灰","咍",
+    "祭","泰","夬","廢","真","臻","文","殷","元","魂","痕","寒","刪","山","先","仙","蕭","宵","肴","豪",
+    "歌","麻","陽","唐","庚","耕","清","青","蒸","登","尤","侯","幽","侵","覃","談","鹽","添","咸","銜","嚴","凡"],
   sheOfYunmu(ym){          // 韵母（韻+等）→ 摄（按韵目）
     const m = (this.sheMap = this.sheMap || (() => {
       const t = {};
@@ -895,7 +1211,7 @@ const P2Graph = {
     }
     let groups = Object.keys(this.YUNMU2SHE).map(she =>
       ({ name: she, items: this.YUNMU2SHE[she].split("").flatMap(y => {
-          const dengs = this.NORM_YM_DENG[y];       // v0.8 归一：多等韵带等
+          const dengs = this.NORM_YM_DENG[y];       // v8 归一：多等韵带等
           return dengs ? dengs.split("").map(d => y + d) : [y];
         }) }));
     if (mergeClose){
@@ -932,7 +1248,9 @@ const P2Graph = {
     const order = this.yunmuOrder || [];
     const inOrder = order.filter(y => involved.has(y) && !assigned.has(y));
     const rest = [...involved].filter(y => !assigned.has(y) && !order.includes(y))
-                              .sort();
+                              .sort((a, b) => this.colorMode === "yin"
+                                ? this.yinOrdCmp(a, b)
+                                : (a.localeCompare(b, "zh")));
     return inOrder.concat(rest);
   },
 
@@ -942,11 +1260,11 @@ const P2Graph = {
     if (!host || !pool) return;
     if (!this.yunmuGroups) this.buildYunmuGroups();
     const chip = (y, from) =>
-      '<span class="chip" draggable="true" data-y="' + esc(y) +
+      '<span class="chip' + this.ipaCls(y) + '" draggable="true" data-y="' + esc(y) +
       '" data-from="' + from + '">' + esc(y) + '</span>';
     host.innerHTML = this.yunmuGroups.map((g, gi) =>
       '<div class="gbox" data-g="' + gi + '">' +
-      '<div class="ghead"><input class="gname" data-gi="' + gi +
+      '<div class="ghead"><input class="gname' + this.ipaCls(g.name) + '" data-gi="' + gi +
       '" value="' + esc(g.name) + '">' +
       '<button class="gdel" data-gi="' + gi + '" title="删除该组">✕</button></div>' +
       '<div class="gitems">' + g.items.map(y => chip(y, String(gi))).join("") +
@@ -980,7 +1298,7 @@ const P2Graph = {
   finalize(){
     this.applyColors();
     /* 韵母组模式下刷新韵母池（反映当前图形涉及的韵母） */
-    if (this.colorMode === "yunmugroup") this.renderYunmuGroups();
+    if (this.colorMode === "yunmugroup" || this.colorMode === "yin") this.renderYunmuGroups();
 
     /* 邻接表：用于区分已连/未连节点对（未连者强排斥） */
     this.nodes.forEach(n => { n.adj = new Set(); });
@@ -990,14 +1308,65 @@ const P2Graph = {
     });
 
     this.updateStatLegend();
+    this.renderUnassigned();
     this.relayout();
+  },
+
+  /* 未赋韵母节点：按切韵着色时列在图下，提供音韻地位人工赋值 */
+  renderUnassigned(){
+    const wrap = document.getElementById("p2-unassigned-wrap");
+    const host = document.getElementById("p2-unassigned");
+    if (!wrap || !host) return;
+    if (this.colorMode !== "yunmugroup" && this.colorMode !== "yin"){
+      wrap.style.display = "none";
+      host.innerHTML = "";
+      return;
+    }
+    const list = this.nodes.filter(n => !this.yunmuOf(n));
+    if (!list.length){
+      wrap.style.display = "none";
+      host.innerHTML = "";
+      return;
+    }
+    wrap.style.display = "";
+    host.innerHTML =
+      '<div class="mount-note" style="margin:0 0 6px">' + (this.colorMode === "yin"
+        ? "以下节点没有匹配到所选时代的拟音韵母，无法归组（赋值仅对切韵韵母组着色生效）。"
+        : "以下节点没有确定的韵母，按切韵着色时无法归组；填音韻地位后点「赋值」。") + '</div>' +
+      list.map((n, i) => '<div class="p2-un-row">' +
+        '<span class="p2-un-ch">' + esc(n.ch) +
+        (n.val ? '<i class="mount-note">' + esc(n.val) + "</i>" : "") + "</span>" +
+        '<input class="p2-un-inp" data-i="' + i + '" placeholder="音韻地位，如 端一東平" style="width:180px">' +
+        '<button class="p2-un-ok" data-i="' + i + '">赋值</button></div>').join("");
+    host.querySelectorAll(".p2-un-ok").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const i = parseInt(btn.dataset.i, 10), n = list[i];
+        const inp = host.querySelector('.p2-un-inp[data-i="' + i + '"]');
+        const v = inp ? inp.value.trim() : "";
+        if (!v){ toast("请填音韻地位"); return; }
+        const p = parseStatus(v);
+        if (!p){ toast("音韻地位格式无法解析，如：端一東平"); return; }
+        const ym = this.normYm(p.ym + p.dj);
+        this.manualYm[n.key] = ym;
+        n.ym = ym;
+        (this.segsData || []).forEach(seg => seg.forEach(it => {
+          if (it.key === n.key) it.ym = ym;
+        }));
+        this.applyColors();
+        if (this.colorMode === "yunmugroup" || this.colorMode === "yin") this.renderYunmuGroups();
+        this.updateStatLegend();
+        this.renderUnassigned();
+        this.wake();
+        toast("已给「" + n.ch + "」赋韵母：" + ym);
+      }));
   },
 
   updateStatLegend(){
     const srcName = this.src === "p1" ? "页1结果"
       : this.src === "paste" ? "粘贴/TXT" : "数据表";
     const modeName = this.colorMode === "cluster" ? "按分割聚类"
-      : this.colorMode === "yunmugroup" ? "按切韵韵母组" : "不着色";
+      : this.colorMode === "yunmugroup" ? "按切韵韵母组"
+      : this.colorMode === "yin" ? "按拟音（" + (this.yinEra || "切韵") + "）" : "不着色";
     const stat = document.getElementById("p2-stat");
     if (stat) stat.textContent = this.nodes.length + " 节点 · " +
       this.links.length + " 边（频率 = 节点各边相押次数之和） · 来源：" + srcName +
@@ -1009,10 +1378,11 @@ const P2Graph = {
       const gs = Object.keys(this.groupColors);
       lg.innerHTML = gs.length
         ? "图例：" + gs.map(g => '<span class="jch"><span class="jchar" style="color:' +
-            esc(this.groupColors[g]) + '">●</span>' + esc(g) + '</span>').join(" ")
+            esc(this.groupColors[g]) + '">●</span><span class="' + (this.ipaCls(g) ? "yin" : "") +
+            '">' + esc(g) + '</span></span>').join(" ")
         : "";
     }
-    /* 单字改色的组色下拉（v0.7 按模式）：
+    /* 单字改色的组色下拉（v7 按模式）：
        聚类=组列表（value=组内参照字 key，显示名含用户改名）；韵母组=组名 */
     const mc = document.getElementById("p2-mc-color");
     if (mc){
@@ -1025,7 +1395,7 @@ const P2Graph = {
             '<option value="' + esc(g[0] ? g[0].key : "") + '">' +
             esc(this.clusterGroupName(g, gi)) + '</option>').join("");
         }
-      } else if (this.colorMode === "yunmugroup"){
+      } else if (this.colorMode === "yunmugroup" || this.colorMode === "yin"){
         const gs = (this.yunmuGroups || []).filter(g => g.items.length);
         if (gs.length){
           dis = false;
@@ -1035,8 +1405,9 @@ const P2Graph = {
       }
       mc.innerHTML = opts || '<option value="">（请先选择着色模式）</option>';
       mc.disabled = dis;
+      mc.classList.toggle("yin", this.colorMode === "yin");
     }
-    /* v0.9 聚类组名编辑行（仅按聚类着色时显示；锚=组首字，随组走） */
+    /* v9 聚类组名编辑行（仅按聚类着色时显示；锚=组首字，随组走） */
     const lgHost = lg ? lg.parentNode : null;
     if (lgHost){
       let gne = document.getElementById("p2-gnames-row");
@@ -1083,7 +1454,7 @@ const P2Graph = {
   },
 
   applyMode(){
-    const k = this.fontScale || 1;   // v0.9 整体字号缩放（两种模式通用）
+    const k = this.fontScale || 1;   // v9 整体字号缩放（两种模式通用）
     this.nodes.forEach(n => {
       const base = this.mode === "uniform" ? 20
         : Math.min(36, 11 + 3.4 * Math.sqrt(n.freq));
@@ -1172,7 +1543,7 @@ const P2Graph = {
     const fscale = 1 / this.view.k;
     for (const n of this.nodes){
       ctx.font = (n.fs * fscale) + 'px "Noto Serif SC","STZhongsong",SimSun,serif';
-      /* v0.7 单字改色=改组：颜色随组（导出同此），不再单独存字色 */
+      /* v7 单字改色=改组：颜色随组（导出同此），不再单独存字色 */
       ctx.fillStyle = this.colorMap[n.key] || "#2c2a25";
       ctx.fillText(n.ch, n.x, n.y);
     }
@@ -1204,7 +1575,7 @@ const P2Graph = {
   },
 
   /* ---------- 交互：拖字微调 / 滚轮缩放 / 拖空白平移 ----------
-     v0.8：单击节点=选中到「单字改色」输入框（繁简都认）；双击节点=显示含该字的韵段 */
+     v8：单击节点=选中到「单字改色」输入框（繁简都认）；双击节点=显示含该字的韵段 */
   bindEvents(){
     const cv = this.canvas;
     cv.addEventListener("wheel", ev => {
@@ -1261,7 +1632,7 @@ const P2Graph = {
       const n = this.pick(this.toWorld(ev));
       if (n) this.showSegPop(n);
     });
-    /* v0.10 右击节点 → 修改多音字读音（按段/全部），改后重建并回写来源 */
+    /* v10 右击节点 → 修改多音字读音（按段/全部），改后重建并回写来源 */
     cv.addEventListener("contextmenu", ev => {
       ev.preventDefault();
       const n = this.pick(this.toWorld(ev));
@@ -1274,7 +1645,7 @@ const P2Graph = {
     });
   },
 
-  /* ---------- v0.10 右击改读音：页1/页2 互动机制 ----------
+  /* ---------- v10 右击改读音：页1/页2 互动机制 ----------
      修改一律写回来源（页1 polyChoices / segsData），再按来源重建图形：
      该合并的合并、该分的分；页1 侧重建后筛选自动生效（不合筛选的段
      在页1 隐藏、exportSegs 不再输出 → 页2 图同步隐藏）。 */
@@ -1306,19 +1677,41 @@ const P2Graph = {
     }).filter(Boolean);
     const curSegNos = segList.filter(x =>
       segList.some(s => s.idx === x.idx)).map(x => x.no).join("、");
+    /* 读音选项：每读音按当前时代拆成拟音变体（双读字同地位两音可分别选） */
+    const era = this.yinEra || "切韵";
+    const curSt = this.yinStatusOf(n);
+    const curPick = curSt ? this.pickStore()[n.ch + "|" + curSt + "|" + era] : undefined;
+    const optRows = [];
+    cands.forEach(c => {
+      const vs = this.yinVariantRaw(n.ch, c.s);
+      const stMatch = curSt ? c.s === curSt : (c.s === n.val || this.sToMark(c.s) === n.val);
+      if (!vs.length){
+        optRows.push({ v: c.s, k: null,
+          label: (typeof P1 !== "undefined") ? P1.polyOptionLabel(c) : c.s,
+          sel: stMatch && curPick == null });
+        return;
+      }
+      vs.forEach((raw, k) => {
+        const inner = (c.s || "") + (c.via ? "，读同" + c.via : "") + "，" + raw;
+        optRows.push({ v: c.s + "|" + k, k,
+          label: c.v + "（" + inner + "）",
+          sel: stMatch && (curPick == null ? k === 0 : curPick === k) });
+      });
+    });
+    if (optRows.length && !optRows.some(o => o.sel)) optRows[0].sel = true;
+    const curRaw = (curSt && curPick != null)
+      ? (this.yinVariantRaw(n.ch, curSt)[curPick] || "") : "";
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(n.ch) +
       '」<span class="mount-note">当前读音：' + esc(n.val || "（无标识）") +
+      (curRaw ? "（" + esc(curRaw) + "）" : "") +
       "（" + curSegNos + " 段出现）</span>" +
       ' <button id="p2-ctx-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
       (cands.length
         ? '修改为：<select id="p2-ctx-read" style="min-width:220px">' +
-          cands.map(c => {
-            const lb = (typeof P1 !== "undefined") ? P1.polyOptionLabel(c) : c.s;
-            return '<option value="' + esc(c.s) + '"' +
-              (c.s === n.val || this.sToMark(c.s) === n.val ? " selected" : "") +
-              '>' + esc(lb) + '</option>';
-          }).join("") + '</select><br>' +
+          optRows.map(o => '<option value="' + esc(o.v) + '"' +
+            (o.sel ? " selected" : "") + '>' + esc(o.label) + '</option>').join("") +
+          '</select><br>' +
           '生效范围：<label><input type="radio" name="p2-ctx-scope" value="all" checked> 所有韵段</label>' +
           '　<label><input type="radio" name="p2-ctx-scope" value="seg"> 仅段：</label>' +
           '<select id="p2-ctx-seg" disabled style="max-width:160px">' +
@@ -1327,11 +1720,16 @@ const P2Graph = {
           '<div class="btn-row" style="margin-top:8px">' +
           '<button id="p2-ctx-ok">确定修改</button>' +
           '<button id="p2-ctx-reset">恢复默认</button>' +
+          '<button id="p2-ctx-gloss">释义</button>' +
           '<button id="p2-ctx-cancel">取消</button></div>' +
-          '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏</div>'
-        : '<div class="mount-note">判定表未收录该字读音，也无异体可借音，无法修改。</div>' +
-          '<div class="btn-row"><button id="p2-ctx-cancel">关闭</button></div>');
+          '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏，页3 有相同韵段时一并同步。拟音按当前时代：' + esc(era) + '。</div>'
+        : '<div class="mount-note">判定表未收录该字读音，也无异体可借音；请按切韵着色，在下方「未赋韵母」列表里人工赋音。' +
+            (this.colorMode === "yunmugroup" ? "" : "（当前着色模式不是按切韵，列表暂不显示）") + '</div>' +
+          '<div class="btn-row"><button id="p2-ctx-gloss">释义</button>' +
+          '<button id="p2-ctx-cancel">关闭</button></div>');
     menu.style.display = "";
+    const p2gl = menu.querySelector("#p2-ctx-gloss");
+    if (p2gl) p2gl.onclick = ev => showGlossPopup(n.ch, ev);
     /* 事件 */
     const scopeRadios = menu.querySelectorAll('input[name="p2-ctx-scope"]');
     const segSel = menu.querySelector("#p2-ctx-seg");
@@ -1346,16 +1744,28 @@ const P2Graph = {
     if (rst) rst.onclick = () => { this.hideCtxMenu(); this.resetReadingOf(n.ch); };
     const ok = menu.querySelector("#p2-ctx-ok");
     if (ok) ok.onclick = () => {
-      const s = menu.querySelector("#p2-ctx-read").value;
+      const raw = menu.querySelector("#p2-ctx-read").value;
+      let s = raw, pick = null;
+      const bar = raw.lastIndexOf("|");
+      if (bar > 0 && /^\d+$/.test(raw.slice(bar + 1))){
+        s = raw.slice(0, bar);
+        pick = parseInt(raw.slice(bar + 1), 10);
+      }
       const scope = menu.querySelector('input[name="p2-ctx-scope"]:checked').value;
       const segIdx = segSel ? parseInt(segSel.value, 10) : -1;
-      this.applyReadingChange(n.ch, s, scope, segIdx);
+      this.applyReadingChange(n.ch, s, scope, segIdx, pick);
       this.hideCtxMenu();
     };
   },
 
   /* 恢复某字默认读音：页1 来源清掉该字的多音选择；粘贴来源取第一候选 */
   resetReadingOf(ch){
+    const pre = ch + "|";
+    let hadPick = false;
+    const pst = this.pickStore();
+    Object.keys(pst).forEach(k => {
+      if (k.indexOf(pre) === 0){ delete pst[k]; hadPick = true; }
+    });
     if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
       let n = 0;
       P1.state.results.forEach(r => r.chars.forEach(c => {
@@ -1363,10 +1773,21 @@ const P2Graph = {
           delete P1.state.polyChoices[c.key]; n++;
         }
       }));
-      if (!n){ toast("「" + ch + "」没有改过的读音"); return; }
+      if (!n){
+        if (hadPick){
+          this.rebuild();
+          this.syncPickToP3();
+          toast("「" + ch + "」已恢复默认拟音（取前者）");
+          return;
+        }
+        toast("「" + ch + "」没有改过的读音"); return;
+      }
       P1.recompute();
       this.buildFromSegs(P1.exportSegs(), P1.exportSegsMeta());
       this.src = "p1";
+      if (typeof P3 !== "undefined" && P3.src === "p1" && P3.segs && P3.segs.length){
+        try{ P3.fromP1(true); }catch(e){}
+      }
       toast("「" + ch + "」已恢复默认读音");
     } else {
       const j = (typeof P1 !== "undefined") ? P1.judgeChar(ch) : { candidates: [] };
@@ -1413,7 +1834,7 @@ const P2Graph = {
       "</select>" +
       '<div class="btn-row" style="margin-top:8px"><button id="p2-grp-ok" class="btn-primary">确认修改</button>' +
       '<button id="p2-grp-rst">恢复默认</button><button id="p2-grp-cancel">取消</button></div>' +
-      '<div class="mount-note" style="margin-top:4px">若该字形含不同读音，请先右键改读音，再改组。</div>';
+      '<div class="mount-note" style="margin-top:4px">若该字形含不同读音，请先右键改读音，再改组；未赋韵母也可先归组（会记在此字上）。</div>';
     document.body.appendChild(menu);
     menu.style.left = Math.max(8, Math.min((ev && ev.clientX) || 200,
       window.innerWidth - (menu.offsetWidth + 24))) + "px";
@@ -1449,11 +1870,17 @@ const P2Graph = {
 
   /* 一键恢复默认读音（针对字）：页1 来源清空多音选择；粘贴来源逐字取第一候选 */
   resetAllReadings(){
+    const pst = this.pickStore();
+    Object.keys(pst).forEach(k => { delete pst[k]; });
     if (this.src === "p1" && typeof P1 !== "undefined" && P1.state && P1.state.results){
       P1.state.polyChoices = {};
       P1.recompute();
       this.buildFromSegs(P1.exportSegs(), P1.exportSegsMeta());
       this.src = "p1";
+      if (typeof P3 !== "undefined" && P3.src === "p1" && P3.segs && P3.segs.length){
+        try{ P3.fromP1(true); }catch(e){}
+      }
+      this.syncPickToP3();
       toast("已一键恢复默认读音（页1 多音字选择已清空）");
     } else {
       let n = 0;
@@ -1467,6 +1894,7 @@ const P2Graph = {
       const ta = document.getElementById("p2-paste");
       if (ta) ta.value = this.segsData.map(seg =>
         seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join("")).join("\n");
+      this.syncPickToP3();
       toast("已一键恢复默认读音");
     }
   },
@@ -1480,13 +1908,87 @@ const P2Graph = {
   sToMark(s){
     const p = parseStatus(s || "");
     if (!p) return "";
+    if (p.ym === "麻" && p.dj === "四") p.dj = "三";   // 爹的麻四视同麻三
     const allow = (typeof P1 !== "undefined" && P1.NORM_YM_DENG) ?
       P1.NORM_YM_DENG[p.ym] : null;
     return allow ? p.ym + p.dj + p.tone : p.ym + p.tone;
   },
 
-  applyReadingChange(ch, s, scope, segIdx){
+  /* 页1 改了读音：文本来源的页2 按相同韵段整段同步 */
+  applyExternalSegments(segs){
+    if (this.src === "p1" || !this.segsData || !segs || !segs.length) return;
+    const byText = new Map();
+    segs.forEach(seg => byText.set(seg.map(it => it.ch).join(""), seg));
+    let n = 0;
+    this.segsData.forEach(seg => {
+      const src = byText.get(seg.map(it => it.ch).join(""));
+      if (!src) return;
+      seg.forEach((it, i) => {
+        const s = src[i];
+        if (s && s.ch === it.ch){ it.val = s.val || ""; it.pos = s.pos || ""; n++; }
+      });
+    });
+    if (!n) return;
+    this.buildFromSegs(this.segsData, this.segsMeta);
+    const ta = document.getElementById("p2-paste");
+    if (ta){
+      ta.value = this.segsData
+        .map(seg => seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join(""))
+        .join("\n");
+    }
+  },
+
+  /* 页3 改了读音：只同步两边都有的相同韵段 */
+  applyExternalReading(texts, ch, s){
+    if (!this.segsData || !texts || !texts.length) return;
+    const set = new Set(texts);
+    if (this.src === "p1" && typeof P1 !== "undefined" && P1.state.results){
+      let n = 0;
+      this.segsData.forEach((seg, i) => {
+        if (!set.has(seg.map(it => it.ch).join(""))) return;
+        const meta = this.segsMeta[i] || {};
+        const r = P1.state.results.find(x => x.bi === meta.bi);
+        if (!r) return;
+        r.chars.forEach(c => {
+          if (c.ch !== ch || c.status !== "poly") return;
+          /* 只切双读变体（地位没变）不进页1；地位变了才写 polyChoices */
+          const eff = P1.state.polyChoices[c.key] || c.chosenKey || "";
+          if (eff === s) return;
+          P1.state.polyChoices[c.key] = s; n++;
+        });
+      });
+      if (!n){
+        /* 地位未变也可能只是双读变体：有选择就按新变体重建 */
+        const hasPick = Object.keys(this.pickStore())
+          .some(k => k.indexOf(ch + "|") === 0);
+        if (hasPick) this.rebuild();
+        return;
+      }
+      P1.recompute();
+      this.buildFromSegs(P1.exportSegs(), P1.exportSegsMeta());
+      this.src = "p1";
+      return;
+    }
     const mark = this.sToMark(s);
+    let n = 0;
+    this.segsData.forEach(seg => {
+      if (!set.has(seg.map(it => it.ch).join(""))) return;
+      seg.forEach(it => { if (it.ch === ch){ it.val = mark; n++; } });
+    });
+    if (!n) return;
+    this.buildFromSegs(this.segsData, this.segsMeta);
+    const ta = document.getElementById("p2-paste");
+    if (ta){
+      ta.value = this.segsData
+        .map(seg => seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join(""))
+        .join("\n");
+    }
+  },
+
+  applyReadingChange(ch, s, scope, segIdx, pick){
+    const mark = this.sToMark(s);
+    const era = this.yinEra || "切韵";
+    if (pick != null) this.pickStore()[ch + "|" + s + "|" + era] = pick;
     let n = 0;
     if (this.src === "p1" && typeof P1 !== "undefined" && P1.state.results){
       /* 回写页1：polyChoices[key]=音韻地位串 → recompute → 重建 */
@@ -1496,14 +1998,39 @@ const P2Graph = {
         const r = P1.state.results.find(x => x.bi === meta.bi);
         if (!r) return;
         r.chars.forEach(c => {
-          if (c.ch === ch && c.status === "poly"){ P1.state.polyChoices[c.key] = s; n++; }
+          if (c.ch !== ch || c.status !== "poly") return;
+          /* 只切双读变体（地位没变）不进页1；地位变了才写 polyChoices */
+          const eff = P1.state.polyChoices[c.key] || c.chosenKey || "";
+          if (eff === s) return;
+          P1.state.polyChoices[c.key] = s; n++;
         });
       });
-      if (!n){ toast("页1 中未找到可改的该字读音"); return; }
+      if (!n){
+        /* 单读字没有可改的地位：只切双读变体，重建即可生效 */
+        if (pick != null){
+          this.rebuild();
+          this.syncPickToP3();
+          toast("已把「" + ch + "」的" + era + "拟音选为 " +
+            (this.yinVariantRaw(ch, s)[pick] || "") + "（图已重建）");
+          return;
+        }
+        toast("页1 中未找到可改的该字读音"); return;
+      }
+      const texts = [];
+      (this.segsData || []).forEach((seg, i) => {
+        if (scope === "seg" && i !== segIdx) return;
+        if (seg.some(it => it.ch === ch)) texts.push(seg.map(it => it.ch).join(""));
+      });
       P1.recompute();   // 页1 重渲染（筛选自动生效）
       const segs = P1.exportSegs();
       this.buildFromSegs(segs, P1.exportSegsMeta());
       this.src = "p1";
+      if (typeof P3 !== "undefined" && P3.segs && P3.segs.length){
+        try{
+          if (P3.src === "p1") P3.fromP1(true);
+          else P3.applyExternalReading(texts, ch, s);
+        }catch(e){}
+      }
     } else {
       /* 回写粘贴数据：改 segsData 的 val → 重建 + 写回输入框 */
       (this.segsData || []).forEach((seg, i) => {
@@ -1513,6 +2040,11 @@ const P2Graph = {
         });
       });
       if (!n){ toast("未找到可改的该字读音"); return; }
+      const texts = [];
+      (this.segsData || []).forEach((seg, i) => {
+        if (scope === "seg" && i !== segIdx) return;
+        if (seg.some(it => it.ch === ch)) texts.push(seg.map(it => it.ch).join(""));
+      });
       this.buildFromSegs(this.segsData, this.segsMeta);
       const ta = document.getElementById("p2-paste");
       if (ta){
@@ -1520,11 +2052,15 @@ const P2Graph = {
           .map(seg => seg.map(it => it.ch + (it.val ? "[" + it.val + "]" : "")).join(""))
           .join("\n");
       }
+      if (typeof P3 !== "undefined" && P3.src !== "p1"){
+        try{ P3.applyExternalReading(texts, ch, s); }catch(e){ /* 页3 未就绪时忽略 */ }
+      }
     }
+    if (pick != null) this.syncPickToP3();
     toast("已把「" + ch + "」改为 " + this.sToMark(s) + "（" + n + " 处，图已重建）");
   },
 
-  /* 字形匹配集（v0.8 繁简都认）：字本身 + 简繁转换候选 + 异体字 */
+  /* 字形匹配集（v8 繁简都认）：字本身 + 简繁转换候选 + 异体字 */
   matchChars(ch){
     const set = new Set([ch]);
     try{
@@ -1548,7 +2084,7 @@ const P2Graph = {
     return this.nodes.filter(n => set.has(n.ch));
   },
 
-  /* v0.8：双击节点 → 浮层显示包含该字的韵段 */
+  /* v8：双击节点 → 浮层显示包含该字的韵段 */
   showSegPop(n){
     const host = this.canvas.parentNode;
     let pop = document.getElementById("p2-segpop");
@@ -1587,9 +2123,9 @@ registerPage({
   nav: "② 韵脚力导向图",
   title: "韵脚力导向图",
   tag: { text: "已开发", cls: "tag-ok" },
-  desc: "1. 以韵脚字为节点、相押关系为边绘制：相押越多、关系越近的字聚集越紧；<br>2. 连接算法可选「顺次连接（默认）」或「两两连接」，系联默认同字异音分字，可勾选合并；<br>3. 着色方式三选一：不着色（默认，统一墨色）/ 按聚类 / 按切韵韵母组（同韵异等为不同韵母，可在下方拖拽面板分组+一键按摄分组）；<br>4. 图中单字可修改颜色：把字直接挪到所选颜色的组，着色与导出都按改后的为准；双击图中字可查看所在韵段；右击图中字可修改多音字读音（可选仅某一韵段或所有韵段，改后将按新读音重建图形并回写页1或粘贴框）。",
+  desc: "1. 以韵脚字为节点、相押关系为边绘制：相押越多、关系越近的字聚集越紧；<br>2. 连接算法可选「顺次连接（默认）」或「两两连接」，系联默认同字异音分字，可勾选合并；<br>3. 着色方式四选一：不着色（默认，统一墨色）/ 按聚类 / 按切韵韵母组（同韵异等为不同韵母，可在下方拖拽面板分组+一键按摄分组）/ 按拟音（切韵、盛唐、韵图、北宋、金蒙五套任选，按所选时代拟音韵母自动分组，可拖拽合并；一键按摄：切韵/盛唐/韵图按十六摄，北宋/金蒙为江宕、止蟹、梗曾合并版）；<br>4. 图中单字可修改颜色：把字直接挪到所选颜色的组，着色与导出都按改后的为准；双击图中字可查看所在韵段；右击图中字可修改多音字读音（可选仅某一韵段或所有韵段，改后将按新读音重建图形并回写页1或粘贴框）。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
-         "异体字表.csv", "简繁词组.csv"],
+         "异体字表.csv", "简繁词组.csv", "广韵释义表.csv", "中古拟音表.csv"],
 
   mount(el){
     el.innerHTML = "";
@@ -1611,11 +2147,14 @@ registerPage({
       '<option value="pair">两两连接（段内全连）</option></select></label>' +
       "</div>" +
       '<textarea id="p2-paste" class="input-box" style="min-height:110px;display:none" ' +
-      'placeholder="每行一个韵段（可含标题与标点，自动提取汉字）；带制表符时取最后一列——可直接粘贴页1「复制结果」的内容"></textarea>' +
+      'placeholder="每行一个韵段（可含标题与标点，自动提取汉字）；支持 字[韻+等+聲]、字(音韻地位)、字[音韻地位]；带制表符时取最后一列"></textarea>' +
       '<div class="btn-row" id="p2-paste-actions" style="display:none">' +
       '<button id="p2-build" class="btn-primary">生成图形</button>' +
       "</div>" +
-      '<div class="mount-note">推荐用「页1结果生成」：含多音字读音，同字异音按不同节点系联。</div>';
+      '<div class="mount-note">输入请用<b>繁体</b>；若是简体，请先到页1「转换」模式转换后再粘贴。' +
+      '页1 结果含多音字读音，同字异音按不同节点系联，优先用「用页1结果生成」；' +
+      '预先选音支持：字[韻+等+聲]（如 思[之平]）、字(音韻地位)（如 去(溪開三C魚上)）、字[音韻地位]（同）；' +
+      '无标识时按段内同类韵打分选音。</div>';
     el.appendChild(srcPanel);
 
     const panel = document.createElement("div");
@@ -1629,7 +2168,8 @@ registerPage({
       '<label>着色：<select id="p2-colormode">' +
       '<option value="none" selected>不着色（默认）</option>' +
       '<option value="cluster">按聚类着色</option>' +
-      '<option value="yunmugroup">按切韵韵母组着色</option></select></label>' +
+      '<option value="yunmugroup">按切韵韵母组着色</option>' +
+      '<option value="yin">按拟音着色</option></select></label>' +
       '<label>聚类数 <input type="number" id="p2-k" min="2" max="30" value="5" style="width:60px"></label>' +
       '<label>斥力/引力倍数 <input type="number" id="p2-ratio" min="0" max="100" step="0.1" value="5" style="width:64px"></label>' +
       '<button id="p2-relayout">重新布局</button>' +
@@ -1640,33 +2180,41 @@ registerPage({
       '<button id="p2-size">应用尺寸</button>' +
       '<span class="mount-note" style="margin:0">拖字微调 · 滚轮缩放 · 拖空白平移 · 单击字=改组 · 双击字=看所在韵段 · 右击字=改读音</span>' +
       "</div>" +
+      '<div class="opt-row" style="margin-top:4px">' +
+      '<button id="p2-reset-read">一键恢复默认（读音）</button>' +
+      '<button id="p2-reset-grp">一键恢复默认（分组）</button>' +
+      '<span class="mount-note" style="margin:0">针对「字」：清掉所有改过的读音 / 改组（单击字可单独改组）</span>' +
+      "</div>" +
       '<div class="graph-wrap"><canvas id="p2-canvas"></canvas></div>' +
       '<div class="btn-row">' +
       '<button id="p2-expng">导出图片（PNG）</button>' +
       '<button id="p2-exdata">导出关联数据（Excel）</button>' +
       '<span class="mount-note" style="margin:0">关联数据「节点分组」按割点依次分割（参数行可设组数 2–30）</span>' +
       "</div>" +
-      '<div class="opt-row" style="margin-top:4px">' +
-      '<button id="p2-reset-read">一键恢复默认（读音）</button>' +
-      '<button id="p2-reset-grp">一键恢复默认（分组）</button>' +
-      '<span class="mount-note" style="margin:0">针对「字」：清掉所有改过的读音 / 改组（单击字可单独改组）</span>' +
-      "</div>" +
       '<div class="stats-line" id="p2-stat"></div>' +
-      '<div class="stats-line" id="p2-legend"></div>';
+      '<div class="stats-line" id="p2-legend"></div>' +
+      '<div id="p2-unassigned-wrap" style="display:none"><h3>未赋韵母</h3><div id="p2-unassigned"></div></div>';
     el.appendChild(panel);
 
-    /* 韵母分组面板（按切韵韵母组着色时显示） */
+    /* 韵母分组面板（按切韵韵母组 / 按拟音着色时显示） */
     const yg = document.createElement("div");
     yg.className = "panel";
     yg.id = "p2-ygpanel";
     yg.style.display = "none";
     yg.innerHTML =
-      "<h3>切韵韵母分组 <span class=\"tag tag-plan\">拖动韵母到分组框；改动即时生效</span></h3>" +
+      "<h3>韵母分组 <span class=\"tag tag-plan\">拖动韵母到分组框；改动即时生效</span></h3>" +
+      '<div class="opt-row" id="p2-yinera-row" style="display:none">' +
+      "<span>拟音时代：</span>" +
+      ["切韵", "盛唐", "韵图", "北宋", "金蒙"].map(e =>
+        '<label><input type="radio" name="p2-yinera" value="' + e + '"' +
+        ((P2Graph.yinEra || "切韵") === e ? " checked" : "") + "> " + e + "</label>").join("") +
+      "</div>" +
       '<div class="btn-row">' +
       '<button id="p2-yg-add">添加组</button>' +
       '<button id="p2-yg-reset">重置分组</button>' +
       '<button id="p2-yg-she">一键按摄分组</button>' +
       '<button id="p2-yg-she2">一键按摄分组（不分江宕、止蟹、梗曾）</button>' +
+      '<button id="p2-yg-yin" style="display:none">一键按韵母分组</button>' +
       '<span class="mount-note" style="margin:0">未分组的韵母不着色</span>' +
       "</div>" +
       '<div class="yg-wrap" id="p2-groups"></div>' +
@@ -1678,20 +2226,63 @@ registerPage({
 
     /* 韵母分组面板：渲染 + 拖拽 + 组操作 */
     const renderYG = () => P2Graph.renderYunmuGroups();
+    /* 拟音口径下的按钮显隐：前三时代（切韵/盛唐/韵图）按摄；后两时代（北宋/金蒙）用合并版 */
+    const syncYinUI = () => {
+      const yin = P2Graph.colorMode === "yin";
+      const era = P2Graph.yinEra || "切韵";
+      const mergeOnly = yin && (era === "北宋" || era === "金蒙");
+      const eraRow = yg.querySelector("#p2-yinera-row");
+      if (eraRow) eraRow.style.display = yin ? "" : "none";
+      const bShe = yg.querySelector("#p2-yg-she"), bShe2 = yg.querySelector("#p2-yg-she2"),
+            bYin = yg.querySelector("#p2-yg-yin");
+      if (bShe) bShe.style.display = (!yin || !mergeOnly) ? "" : "none";
+      if (bShe2) bShe2.style.display = (!yin || mergeOnly) ? "" : "none";
+      if (bYin) bYin.style.display = yin ? "" : "none";
+    };
     panel.querySelector("#p2-colormode").addEventListener("change", ev => {
-      P2Graph.colorMode = ev.target.value;
-      yg.style.display = P2Graph.colorMode === "yunmugroup" ? "" : "none";
-      if (P2Graph.colorMode === "yunmugroup"){
+      const mode = ev.target.value;
+      P2Graph.colorMode = mode;
+      if (mode === "yin"){
+        P2Graph.yinYm2 = null;
+        P2Graph.yunmuGroups = [];
+        P2Graph.manualGroup.yunmu = {};
+      } else if (mode === "yunmugroup"){
+        P2Graph.yunmuGroups = null;
+        P2Graph.manualGroup.yunmu = {};
+      }
+      syncYinUI();
+      yg.style.display = (mode === "yunmugroup" || mode === "yin") ? "" : "none";
+      if (mode === "yunmugroup"){
         if (!P2Graph.yunmuGroups) P2Graph.buildYunmuGroups();
         renderYG();
-        /* 指引：分组面板在下方，滚动过去并提示 */
         yg.scrollIntoView({ behavior: "smooth", block: "start" });
         toast("请在下方「切韵韵母分组」面板中拖拽韵母入组，或使用一键按摄分组");
+      } else if (mode === "yin"){
+        P2Graph.presetYinGroups();
+        renderYG();
+        yg.scrollIntoView({ behavior: "smooth", block: "start" });
+        toast("已按「" + (P2Graph.yinEra || "切韵") + "」拟音韵母自动分组，可拖拽合并或改动组名");
       }
       P2Graph.applyColors();
+      P2Graph.renderUnassigned();
       P2Graph.updateStatLegend();
       P2Graph.wake();
     });
+    yg.querySelectorAll('input[name="p2-yinera"]').forEach(r =>
+      r.addEventListener("change", ev => {
+        if (!ev.target.checked) return;
+        P2Graph.yinEra = ev.target.value;
+        P2Graph.yinYm2 = null;
+        P2Graph.yunmuGroups = [];
+        P2Graph.manualGroup.yunmu = {};
+        P2Graph.presetYinGroups();
+        syncYinUI();
+        P2Graph.applyColors();
+        P2Graph.renderYunmuGroups();
+        P2Graph.renderUnassigned();
+        P2Graph.updateStatLegend();
+        P2Graph.wake();
+      }));
     yg.querySelector("#p2-yg-add").addEventListener("click", () => {
       (P2Graph.yunmuGroups = P2Graph.yunmuGroups || []).push({ name: "组" + (P2Graph.yunmuGroups.length + 1), items: [] });
       renderYG();
@@ -1710,14 +2301,24 @@ registerPage({
       toast("已重置分组：全部韵母回到未分组（字级改组已清除）");
     });
     yg.querySelector("#p2-yg-she").addEventListener("click", () => {
-      P2Graph.presetSheGroups(false);
+      if (P2Graph.colorMode === "yin") P2Graph.presetYinSheGroups(false);
+      else P2Graph.presetSheGroups(false);
       renderYG();
       P2Graph.applyColors();
       P2Graph.updateStatLegend();
       P2Graph.wake();
     });
     yg.querySelector("#p2-yg-she2").addEventListener("click", () => {
-      P2Graph.presetSheGroups(true);
+      if (P2Graph.colorMode === "yin") P2Graph.presetYinSheGroups(true);
+      else P2Graph.presetSheGroups(true);
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    const bYin = yg.querySelector("#p2-yg-yin");
+    if (bYin) bYin.addEventListener("click", () => {
+      P2Graph.presetYinGroups();
       renderYG();
       P2Graph.applyColors();
       P2Graph.updateStatLegend();
@@ -1726,6 +2327,7 @@ registerPage({
     yg.addEventListener("change", ev => {
       if (ev.target.classList.contains("gname")){
         P2Graph.yunmuGroups[parseInt(ev.target.dataset.gi, 10)].name = ev.target.value;
+        ev.target.classList.toggle("yin", !/^[\u3400-\u9fff]/.test(ev.target.value));
         P2Graph.applyColors();
         P2Graph.updateStatLegend();
       }
@@ -1811,7 +2413,7 @@ registerPage({
         P2Graph.applyMode();
         P2Graph.wake();
       }));
-    /* 字号整体放缩（v0.9）：等比例作用于所有字，两种字体模式下都可用 */
+    /* 字号整体放缩（v9）：等比例作用于所有字，两种字体模式下都可用 */
     const fontStep = k => {
       P2Graph.fontScale = Math.min(4, Math.max(0.3, (P2Graph.fontScale || 1) * k));
       P2Graph.applyMode();
@@ -1859,18 +2461,19 @@ registerPage({
   render(){
     /* 打开页面不自动生成 P2_韵字共现 等旧数据；
        默认数据 = 示例韵段（可直接载入绘制），页1有结果则优先用页1结果 */
-    if (this.manual || this.autoDone) return;
+    if (typeof P2Graph === "undefined") return;
+    if (P2Graph.manual || P2Graph.autoDone) return;
     /* 依赖表未全部就绪时不自动载入（否则会用半套数据生成 0 节点图） */
     const ready = this.deps.every(n => {
       const d = (typeof DataHub !== "undefined") && DataHub.get(n);
       return d && d.objects && d.objects.length;
     });
     if (!ready) return;
-    this.autoDone = true;
+    P2Graph.autoDone = true;
     const has = typeof P1 !== "undefined" && P1.state &&
                 P1.state.results && P1.state.results.length;
-    if (has) this.buildFromP1();
-    else this.loadExample(true);
+    /* 首次打开不预置示例；只有页1已有结果时才自动取页1，否则等用户点载入/粘贴 */
+    if (has) P2Graph.buildFromP1();
   }
 });
 

@@ -13,6 +13,8 @@
   --bad:#b23b2e;
   --mono:Consolas,"Courier New",monospace;
   --serif:"Noto Serif SC","Source Han Serif SC","STZhongsong",SimSun,serif;
+  /* 拟音专用：衬线 + IPA 覆盖（Times 优先，其次 SIL/Gentium，中文回退宋体） */
+  --ipa:"Times New Roman","Charis SIL","Doulos SIL","Gentium Plus","Gentium","Noto Serif","Source Han Serif SC",SimSun,serif;
   --sans:"Microsoft YaHei","PingFang SC",sans-serif;
 }
 *{box-sizing:border-box}
@@ -80,6 +82,8 @@ button[disabled]{color:#a49d8d;background:#f4f1e9;cursor:not-allowed}
 .jseg{line-height:2.3}
 .jch{display:inline-flex;align-items:center;margin:0 8px 2px 0;vertical-align:middle}
 .jchar{font-family:var(--serif);font-size:17px}
+/* 拟音（全站统一字体） */
+.yin{font-family:var(--ipa);font-variant-ligatures:none}
 .jval{font-size:11px;color:var(--muted);border:1px solid var(--line);
   border-radius:8px;padding:0 5px;margin-left:3px;background:#f6f3ea}
 .jval.miss,.jch.miss .jchar{color:var(--bad)}
@@ -118,7 +122,7 @@ footer table th,footer table td{border:1px solid var(--line);padding:2px 12px;
 footer table th{background:#f1ede3;font-family:var(--serif)}
 
 /* ============================================================
-   v0.5 整体字号放大（覆盖上方同优先级规则，改字号也可动这里）
+   v5 整体字号放大（覆盖上方同优先级规则，改字号也可动这里）
    ============================================================ */
 body{font-size:19px}
 h2{font-size:28px}
@@ -170,12 +174,12 @@ input[type="number"]{font-size:16px}
 /* ============================================================
    页3 · 韵离合指数表（阶梯形双曲线：左下=韵次，右上=离合指数）
    ============================================================ */
-.p3-mt{border-collapse:separate;border-spacing:0;font-size:16px;white-space:nowrap}
-.p3-mt th,.p3-mt td{border:1px solid var(--line);padding:5px 9px;text-align:center}
+.p3-mt{border-collapse:separate;border-spacing:0;font-size:var(--p3-fs,16px);white-space:nowrap;width:auto}
+.p3-mt th,.p3-mt td{border:1px solid var(--line);padding:var(--p3-pad,5px 9px);text-align:center}
 .p3-mt thead th{position:sticky;top:0;background:#f1ede3;z-index:2}
 .p3-mt tbody th{background:#f1ede3;text-align:right;font-weight:600}
 .p3-mt td.p3-z{color:var(--muted);font-variant-numeric:tabular-nums}
-.p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:52px}
+.p3-mt td.p3-cell{font-variant-numeric:tabular-nums;min-width:var(--p3-cell-min,52px)}
 /* 阶梯形双曲线：左右以对角为轴对称同色；对角＝蓝档、横杠＝红档，阶梯线分界 */
 .p3-mt td.p3-diag{background:rgb(238,255,255);color:#1c3f80;font-weight:600}
 .p3-mt tbody th[data-g]{cursor:grab;user-select:none}
@@ -202,6 +206,67 @@ input[type="number"]{font-size:16px}
 .p3-gpick.on{border-color:#c8a02e;background:#fdf3d8;font-weight:600}
 .p3-gpick:hover{border-color:var(--accent);color:var(--accent)}
 
+/* 页6 · 拟音时代双层选择（大类下拉 + 时代按钮） */
+.p6-erapick{margin:3px 4px 0 0;padding:4px 10px;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#fffdf6;font-size:15px}
+.p6-erapick.on{border-color:#c8a02e;background:#fdf3d8;font-weight:600}
+.p6-erapick:hover{border-color:var(--accent);color:var(--accent)}
+.p6-erapick:disabled{opacity:.6;cursor:default}
+#p6-erapicks{display:inline-flex;flex-wrap:nowrap;white-space:nowrap;gap:4px;max-width:100%;overflow-x:auto}
+/* 页6 · 字表分组（声母深红标题；韵母+声母两级） */
+.p6-grp{margin:6px 0}
+.p6-grh{display:inline-block;color:var(--accent);font-weight:700;font-size:19px;margin-right:8px}
+.p6-grp1{margin:10px 0 2px}
+.p6-grh1{font-weight:700;font-size:22px;color:#2c2a25;margin:2px 0;border-bottom:1px dashed var(--line);padding-bottom:2px}
+/* 页6 · 汇总行：写 X / 拟音 / 韵母 / 同韵字数 / 邻韵增加 / 自选增加 */
+.p6-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;margin:2px 0 12px;font-size:17px;font-weight:600;color:var(--accent)}
+.p6-summary label{display:inline-flex;align-items:center;gap:4px;font-weight:600}
+.p6-summary select{font-size:15px;font-weight:400;color:#2c2a25}
+.p6-sum-char b{font-size:21px}
+.p6-sum-yin{font-weight:600}
+#p6-result{user-select:text}
+/* 多音字红点（右上角）：页6 结果、页5 仅字结果、页3 韵段明细通用 */
+.chip.poly-dot{position:relative}
+.chip.poly-dot::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:#c0392b;box-shadow:0 0 0 1px #fffdf6}
+.chip.p3-miss{background:#fde9e9;border-color:#c0392b;color:#8c2f22}
+
+/* 页3 · 手动输入表（韵部名 + 互押/自押韵次 + 字次输入） */
+.p3-modebar{display:flex;justify-content:flex-end;margin:0 0 8px}
+.p3-modebar label{display:inline-flex;align-items:center;gap:8px;font-size:17px;font-weight:600;color:#3a362e;background:#fffdf6;border:1px solid var(--line);border-radius:9px;padding:8px 14px;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+.p3-modebar label:hover{border-color:var(--accent);color:var(--accent)}
+.p3-modebar input{width:20px;height:20px;accent-color:#8c2f22}
+.p3-manual-on .p3-only-seg{display:none !important}
+.p3-manual td, .p3-manual th{padding:3px 6px;text-align:center}
+.p3-manual input{width:66px;text-align:center;padding:3px 4px;border:1px solid var(--line);border-radius:4px;background:#fffdf6;font-size:14px}
+.p3-manual .p3-mname{width:92px}
+.p3-manual .p3-mzinput{width:80px;background:#eef7ff}
+.p3-manual-units select{min-width:110px;padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:#fffdf6;font-size:14px}
+.p3-manual-units input{width:110px;text-align:center;padding:3px 4px;border:1px solid var(--line);border-radius:4px;background:#fffdf6;font-size:14px}
+.p3-manual input.p3-mdiag{background:#eef7ff}
+.p3-manual td.p3-mblank{background:#f4f0e6}
+.p3-manual .p3-mdel{border:none;background:none;cursor:pointer;color:#8c2f22;font-size:15px}
+
+/* 释义弹窗 */
+.gloss-row{padding:4px 0;border-bottom:1px dashed var(--line)}
+.gloss-row:last-child{border-bottom:none}
+.gloss-row.on{background:#fdf3d8;border-radius:4px;padding-left:6px}
+.gloss-rh{font-weight:600;color:#5a554b}
+.gloss-tx{margin-top:2px}
+#p5-result td.p5-gloss{white-space:normal;max-width:420px;text-align:left;font-size:14px;line-height:1.6}
+
+/* 页5 · 三模式标签页 */
+.p5-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin:0 0 10px}
+.p5-tab{border:1px solid var(--line);border-bottom:none;background:#f1ede3;padding:7px 18px;border-radius:8px 8px 0 0;cursor:pointer;font-size:16px;color:#5a554b}
+.p5-tab:hover{color:var(--accent)}
+.p5-tab.on{background:#fffdf6;color:var(--accent);font-weight:700;border-color:#c8a02e}
+
+/* 页5 · 反查顶部三区块（筛选器 / 控制显示 / 结果控制） */
+.p5-sec{margin-top:12px}
+.p5-sec + .p5-sec{border-top:1px dashed var(--line);padding-top:10px}
+.p5-sec-h{font-weight:600;margin:0 0 6px;letter-spacing:1px;color:#5a554b}
+.p5-charonly{display:inline-block;margin:2px 0 6px;font-weight:600}
+.p5-chars .chip{font-size:18px;padding:4px 10px}
+.p5-chars{user-select:text}
+
 /* 页3 · 韵段明细（多音字改读音） */
 .p3-seg-line{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;padding:5px 0;border-bottom:1px dashed var(--line)}
 .p3-segno{color:var(--muted);font-size:14px;min-width:34px;text-align:right;padding-top:5px}
@@ -210,3 +275,51 @@ input[type="number"]{font-size:16px}
 .p3-ch:hover{border-color:var(--accent);color:var(--accent)}
 .p3-mk{font-style:normal;font-size:13px;color:var(--muted);margin-left:3px}
 .p3-poly .p3-mk{color:#a5771a}
+/* 页2 · 未赋韵母人工赋值 */
+.p2-un-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:3px 0}
+.p2-un-ch{min-width:42px;font-size:18px}
+.p2-un-ch i{font-style:normal;font-size:12px;margin-left:2px;color:#8c2f22}
+
+
+/* 页5 批量注音：整框结果 */
+.p5-batchbox{white-space:normal;padding:12px 14px;border:1px solid var(--line);
+  border-radius:10px;background:#fff;font-size:18px;min-height:80px}
+.p5-bline{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px;margin:6px 0;min-height:34px}
+.p5-bcell{display:flex;flex-direction:column;align-items:center}
+.p5-btop{height:46px;display:flex;align-items:flex-end;justify-content:center}
+.p5-bbot{min-height:22px;display:flex;align-items:flex-start;margin-top:1px}
+.p5-bch{font-size:24px;line-height:1.3}
+.p5-brd{position:relative;display:flex;flex-direction:column;align-items:center;line-height:1.2;cursor:pointer}
+.p5-brd .p5-bpos{font-size:13px;height:24px;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.p5-bposbox{border:1px solid var(--line);border-radius:5px;background:#faf8f3;padding:0 7px;color:#8c3d2c}
+.p5-bropt-yin{font-size:15px;color:#8c3d2c;white-space:nowrap;cursor:pointer;text-decoration:underline dotted rgba(140,61,44,.5);text-underline-offset:3px}
+.p5-bgloss{font-size:11.5px;color:#8b8577;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p5-brd .p5-byin{font-size:18px;color:#8c3d2c;white-space:nowrap;line-height:1.2}
+.p5-bmenu{display:none;position:absolute;top:100%;left:50%;transform:translateX(-50%);z-index:30;
+  background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);
+  padding:4px;min-width:130px;max-height:260px;overflow:auto}
+.p5-brd.open .p5-bmenu{display:block}
+.p5-bropt{display:flex;flex-direction:column;padding:4px 9px;border-radius:6px;white-space:nowrap}
+.p5-bropt:hover,.p5-bropt.on{background:#f2e5e0}
+.p5-bropt .p5-bpos{font-size:13px;color:#2c2a25}
+.p5-bcell select{font-size:13px;max-width:160px;padding:0 1px;border:1px solid var(--line);
+  border-radius:5px;background:#faf8f3}
+.p5-bvs{color:#8c3d2c}
+
+.p5-gpop{position:fixed;z-index:9999;max-width:430px;max-height:260px;overflow:auto;background:#fff;
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);
+  padding:10px 12px;font-size:13.5px;line-height:1.75;color:#2c2a25}
+.p5-gpop .p5-gpop-yin{font-size:15px;color:#8c3d2c;margin-bottom:4px}
+
+/* 拟音（IPA）统一字体：压过组件自身 font-family（.chip/.gname/表格 th 等） */
+.yin,.chip.yin,.gname.yin,th.yin,td.yin,select.yin{font-family:var(--ipa);font-variant-ligatures:none}
+
+/* 页3 矩阵表里的拟音字比常规字号略大，便于辨认 */
+.p3-mt th.yin,.p3-mt td.yin{font-size:calc(var(--p3-fs,16px) + 2px)}
+
+/* 页3 矩阵「相对字频」列：统计列与韵部列之间用黑实线分隔 */
+.p3-mt th.p3-relcol,.p3-mt td.p3-relcol{border-right:2px solid #3f3a32}
+.p3-mt.p3-relon th:nth-child(2),.p3-mt.p3-relon td:nth-child(2){border-right:1px solid var(--line)}
+
+/* 页6：拟音相关字号加大 */
+#p6-result #p6-base,#p6-result .p6-sum-yin,#p6-result .p6-summary .yin{font-size:20px}

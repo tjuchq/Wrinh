@@ -1,12 +1,12 @@
 "use strict";
 /* ================================================================
- * js/pages/p1.js —— 页1 · 韵段提取（v0.8）
+ * js/pages/p1.js —— 页1 · 韵段提取（v8）
  * ----------------------------------------------------------------
  * 管线：按空行拆段 → 行尾标点前取韵脚（源字）→ 字形处理（简→繁转换、
  *      异体借音；输入字形优先，候选下拉按需给出）→ 查判定表
  *      → 多音字按首消歧（默认值倾向整段不混）→ 段内判定值一致性检测
  *      （「混」的段可人为指定判定值）→ 直接输出（复制/TXT/Excel），不落盘
- * v0.7：① 数据层整体迁移——切韵数据来自 TshetUinh.js@0.15.4（判定表
+ * v7：① 数据层整体迁移——切韵数据来自 TshetUinh.js@0.15.4（判定表
  *          收录库全部属性：母/呼/等/類/韻/聲/攝/韻別/組/五音/清濁/字母/
  *          韻圖等/簡略描述/表達式）；简繁异体来自 yitizi 包（异体字表 +
  *          OpenCC TS 繁→简反转，旧数据按新格式保留）。
@@ -15,9 +15,9 @@
  *          候选；判定表查不到时向异体字借音，输出仍用输入字形（读同某字）。
  *       ③ 韵母细化到「韻+等」：东一/东三、庚二/庚三、麻二/麻三视为不同
  *          韵母；读音标识改「字[韻+等+聲]」（如 思[之三平]）。
- *       ④ 筛选合一（显示=导出，v0.6 沿袭）：上面筛出什么，导出就只出什么。
+ *       ④ 筛选合一（显示=导出，v6 沿袭）：上面筛出什么，导出就只出什么。
  * 判定表：判定值,字,音韻地位,簡略描述,母,呼,等,類,韻,聲,攝,韻別,組,五音,
- *      清濁,字母,韻圖等,反切,小韻號,韻目,表達式,中古拟音,上古拟音,其他读音,备注
+ *      清濁,字母,韻圖等,反切,小韻號,韻目,表達式,备注（拟音列已移出判定表，将由单独的拟音表承接）
  * ================================================================ */
 
 /* ---- 音韻地位字符串解析与紧凑标注 ---- */
@@ -37,27 +37,36 @@ function parseStatus(raw){
   return { sm, kh, dj, cls, ym, tone };
 }
 
-/* 紧凑式：母+韻+韻圖等+呼+聲（如 定蕭四開去）；中立呼（東冬鍾江模尤侯）
+/* 紧凑式：母+呼+韻+韻圖等+聲（如 心開之四平）；中立呼（東冬鍾江模尤侯）
    不强加开合，省略该段 */
 function compactStatus(p){
-  return p.sm + p.ym + (p.ydtu || "") + (p.kh || "") + p.tone;
+  return p.sm + (p.kh || "") + p.ym + (p.ydtu || "") + p.tone;
 }
 
 const P1 = {
   PUNCTS: "。，、；？！：",
   EXAMPLE: "示例/姜白石词.txt",
+  CONV_EXAMPLE: "示例/转换示例_简.txt",
+  /* 转换模式的常用繁体优先级：避免把本身通行的繁体字（表/了/折/背…）
+     误换成罕用异体；常见简体则指定到通行繁体。仅转换模式使用。 */
+  CONV_KEEP: new Set([..."表了折背回才杯苔溪咽台样里秋真席曲志"]),
+  CONV_NO_PHRASE: new Set(["戏里"]),
+  CONV_PREF: { 云: "雲", 与: "與", 叶: "葉", 极: "極", 丽: "麗", 迹: "跡",
+              胜: "勝", 气: "氣", 袜: "襪", 携: "攜", 无: "無", 却: "卻",
+              洁: "潔", 闲: "閒", 复: "覆", 借: "藉", 伫: "竚" },
   CAT_ORDER: ["A", "AQ", "N", "NQ", "Q"],
   NOSETAIL: new Set([..."東冬鍾江真臻文殷元魂痕寒刪山先仙陽唐庚耕清青蒸登侵覃談鹽添咸銜嚴凡"]),
   state: {
-    srcText: "", results: null, stats: null,
+    mode: "extract",     // extract=韵脚提取 | convert=逐行简转繁＋多音标识
+    srcText: "", convText: "", convRows: null, results: null, stats: null,
     s2tPos: {},          // "s2t:段:行" -> 选定繁体（逐位，会话内有效）
     polyChoices: {},     // "段:行:字" -> 选定判定值（会话内有效）
     segChoices: {},      // 段号 -> 人为指定的判定值（混/未判定段用）
-    manualStatus: {},    // v0.7 字 -> 手动填写的音韻地位（判定表未收录的字用）
+    manualStatus: {},    // v7 字 -> 手动填写的音韻地位（判定表未收录的字用）
     viewFilter: "all",   // 分类筛选（全部 | 判定值 | 混 | 未判定）
-    vf: { cat: "all", vals: {}, shes: {}, search: "" },   // v0.9 筛选（判定值/摄多选联动 + 搜字）
-    hiddenSegs: {},      // v0.9 人为隐藏的韵段（bi -> true）
-    forcedSegs: {},      // v0.9 人为强制显示的韵段（bi -> true）
+    vf: { cat: "all", vals: {}, shes: {}, search: "" },   // v9 筛选（判定值/摄多选联动 + 搜字）
+    hiddenSegs: {},      // v9 人为隐藏的韵段（bi -> true）
+    forcedSegs: {},      // v9 人为强制显示的韵段（bi -> true）
     outMode: "rhyme",    // rhyme=只输出韵段（默认） | all=全部信息
     markPoly: true       // 多音字附加读音标识（复制/导出时字后带[韻+等+聲]）
   },
@@ -78,7 +87,7 @@ const P1 = {
   },
 
   /* ---- 简→繁：转换表（异体字表.csv 的 簡體/繁體 列反转使用）+ 词组 ----
-     v0.7：简繁转换已并入异体字表（yitizi 包数据 + 旧 ST 反转保留，
+     v7：简繁转换已并入异体字表（yitizi 包数据 + 旧 ST 反转保留，
      EXCLUDED_OPENCC 修正已在数据层应用）。页面反转成 简→繁候选，
      列内顺序即优先序。 */
   buildS2T(){
@@ -104,7 +113,7 @@ const P1 = {
     });
     phraseIndex.forEach(list => list.sort((a, b) => b[0].length - a[0].length));
     this.charMap = charMap;
-    /* 繁→简反向索引（v0.9 搜字繁简互认用） */
+    /* 繁→简反向索引（v9 搜字繁简互认用） */
     const rev = new Map();
     charMap.forEach((tards, s) => tards.forEach(t => {
       if (!rev.has(t)) rev.set(t, []);
@@ -182,6 +191,46 @@ const P1 = {
     return g;
   },
 
+  /* 字形常见度：取诗文库+古籍库总字频，供繁/异体默认选择 */
+  buildGlyphFreq(){
+    const d = DataHub.get("生僻字表.csv");
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const ch = (o["字"] || "").trim();
+      if (!ch) return;
+      m.set(ch, parseInt(o["总字频"], 10) || 0);
+    });
+    if (m.size) this.glyphFreq = m;
+    return m;
+  },
+  commonGlyph(list){
+    if (!list || !list.length) return "";
+    const m = (this.glyphFreq && this.glyphFreq.size) ? this.glyphFreq : this.buildGlyphFreq();
+    let best = list[0], bv = -1;
+    list.forEach(ch => {
+      const n = m.get(ch) || 0;
+      if (n > bv){ bv = n; best = ch; }
+    });
+    return best;
+  },
+
+  /* 常见读音：判定表 中 常见音=1 的 (字→音韻地位) */
+  buildCommonReading(){
+    const d = DataHub.get("中古韵字判定表.csv");
+    const m = new Map();
+    ((d && d.objects) || []).forEach(o => {
+      const ch = (o["字"] || "").trim();
+      const p = (o["音韻地位"] || "").trim();
+      if (ch && p && o["常见音"] === "1" && !m.has(ch)) m.set(ch, p);
+    });
+    if (m.size) this.commonMap = m;
+    return m;
+  },
+  commonReading(ch){
+    const m = (this.commonMap && this.commonMap.size) ? this.commonMap : this.buildCommonReading();
+    return m.get(ch) || "";
+  },
+
   /* 整句转换（题名用）：词组优先，字级取建议项或已选值 */
   convert(text){
     if (!this.charMap || !this.charMap.size) this.buildS2T();
@@ -198,19 +247,19 @@ const P1 = {
       }
       if (hit){ out += hit[1]; i += hit[0].length; continue; }
       const cc = this.charMap.get(ch);
-      out += (cc && cc.length) ? cc[0] : ch;   // 题名取建议项
+      out += (cc && cc.length) ? this.commonGlyph(cc) : ch;   // 题名取常见形
       i++;
     }
     return out;
   },
 
-  /* 字形候选（v0.7）：输入字形优先——判定表可查时默认用输入字形；
+  /* 字形候选（v7）：输入字形优先——判定表可查时默认用输入字形；
      简繁转换/异体候选只要存在仍在下拉给出。返回 null=无候选交互。 */
   charCands(srcCh){
     if (!this.judgeMap) this.buildJudge();
     if (!this.charMap || !this.charMap.size) this.buildS2T();
     if (!this.yitiziGraph || !this.yitiziGraph.size) this.buildYitizi();
-    /* v0.10：候选一律收敛到判定表收录的字形（候选未收时用其异体邻居中
+    /* v10：候选一律收敛到判定表收录的字形（候选未收时用其异体邻居中
        判定表可查的字形替代），保证后续判定零跳转 */
     const conv = t => {
       if (this.judgeMap.has(t)) return t;
@@ -235,7 +284,7 @@ const P1 = {
     return others.length ? others : null;
   },
 
-  /* 字形匹配集（v0.9，搜字/统计用）：字本身 + 简繁转换双向 + 异体字 */
+  /* 字形匹配集（v9，搜字/统计用）：字本身 + 简繁转换双向 + 异体字 */
   matchChars(ch){
     if (!this.charMap || !this.charMap.size) this.buildS2T();
     const set = new Set([ch]);
@@ -246,7 +295,7 @@ const P1 = {
     return set;
   },
 
-  /* ---- 韵段可见性（v0.9：分类 AND 判定值多选 AND 摄多选 AND 搜字，
+  /* ---- 韵段可见性（v9：分类 AND 判定值多选 AND 摄多选 AND 搜字，
      另受人为隐藏/强制显示控制；显示 = 导出） ----
      判定值/摄/搜字为「同字联动」：段内存在一个字同时满足已勾条件即匹配 */
   segVisible(r){
@@ -291,17 +340,33 @@ const P1 = {
     return blocks;
   },
 
-  /* ---- 韵脚提取：行尾标点（。，、；？！：）前一字（源字） ---- */
+  /* 音韻地位串 → 读音标识（与页2/页3 同规则） */
+  sToMark(s){
+    const p = parseStatus(s || "");
+    if (!p) return "";
+    if (p.ym === "麻" && p.dj === "四") p.dj = "三";
+    return this.NORM_YM_DENG[p.ym] ? p.ym + p.dj + p.tone : p.ym + p.tone;
+  },
+
+  /* ---- 韵脚提取：行尾标点（。，、；？！：）前一字（源字）
+     韵脚可写成 字[韻+等+聲] / 字[音韻地位] / 字(音韻地位) 预先指定读音 ---- */
   rhymeSrcOf(line){
     if (!line) return null;
     const last = line[line.length - 1];
     if (this.PUNCTS.indexOf(last) < 0) return null;   // 行尾无标点：非韵脚行
-    const cand = line.length >= 2 ? line[line.length - 2] : "";
-    if (!cand || !/[\u3400-\u9fff\uf900-\ufaff]/.test(cand)) return { bad: cand };
+    const body = line.slice(0, -1);
+    const m = body.match(/([\u3400-\u9fff\uf900-\ufaff])(?:\[([^\]]*)\]|\(([^)]*)\))$/);
+    if (m){
+      const ann = (m[2] !== undefined ? m[2] : m[3] || "").trim();
+      const p = parseStatus(ann);
+      return p ? { ch: m[1], pos: ann } : { ch: m[1], mark: ann };
+    }
+    const cand = body.length ? body[body.length - 1] : "";
+    if (!cand || !CJK_ONE_RE.test(cand)) return { bad: cand };
     return { ch: cand };
   },
 
-  /* ---- 判定表索引：字 -> 行对象（v0.7 全字段直读，列名=TshetUinh 原生） ---- */
+  /* ---- 判定表索引：字 -> 行对象（v7 全字段直读，列名=TshetUinh 原生） ---- */
   buildJudge(){
     const map = new Map();
     const d = DataHub.get("中古韵字判定表.csv");
@@ -323,7 +388,7 @@ const P1 = {
 
   judgeChar(ch){
     const entries = ((this.judgeMap && this.judgeMap.size) ? this.judgeMap : this.buildJudge()).get(ch) || [];
-    /* v0.9：全部读音都是候选（不再按判定值去重）——野/趣/否这类同判定值
+    /* v9：全部读音都是候选（不再按判定值去重）——野/趣/否这类同判定值
        多音字也可选；音韻地位串 s 作读音唯一键 */
     const seen = new Set();
     const cands = [];
@@ -337,12 +402,12 @@ const P1 = {
         via: null
       };
     }
-    /* 手填音韻地位（v0.7）：判定表未收录时用户手动填写，优先于异体借音 */
+    /* 手填音韻地位（v7）：判定表未收录时用户手动填写，优先于异体借音 */
     if (this.state.manualStatus[ch]){
       const m = this.judgeOfStatus(this.state.manualStatus[ch]);
       if (m) return { status: "ok", candidates: [m], via: null };
     }
-    /* 异体借音（v0.7）：输入字形优先——读音取判定表可查的异体字，字形保持输入 */
+    /* 异体借音（v7）：输入字形优先——读音取判定表可查的异体字，字形保持输入 */
     if (!this.yitiziGraph || !this.yitiziGraph.size) this.buildYitizi();
     const cands2 = [];
     const seen2 = new Set();
@@ -356,7 +421,7 @@ const P1 = {
     return { status: "missing", candidates: [{ v: "", y: "", s: "" }] };
   },
 
-  /* 音韻地位表（中古音韵地位表.csv v0.7 全字段版）：描述 → 各字段（韵图等兜底用） */
+  /* 音韻地位表（中古音韵地位表.csv v7 全字段版）：描述 → 各字段（韵图等兜底用） */
   buildStatus(){
     const d = DataHub.get("中古音韵地位表.csv");
     const ydtu = {}, she = {};
@@ -379,23 +444,19 @@ const P1 = {
     return compactStatus(p);
   },
 
-  /* 多音字选项标签：判定值（音韻地位紧凑式），如 AQ（定蕭四開去）；
+  /* 多音字选项标签：判定值（音韻地位原文），如 AQ（定蕭四開去）；
      异体借音时标注「读同某字」 */
   polyOptionLabel(cd){
-    let inner;
-    if (cd.ym)
-      inner = (cd.sm || "") + cd.ym + (cd.ydtu || "") + (cd.kh || "") + (cd.tone || "");
-    else
-      inner = this.statusCompact(cd.s) || "";
+    let inner = cd.s || "";
     if (cd.via) inner += "，读同" + cd.via;
     return inner ? cd.v + "（" + inner + "）" : cd.v + "（音韵地位待填）";
   },
 
-  /* v0.9 标识规则：仅多等韵 東/庚/麻/歌 标识带切韵等（[韻+等+聲]），
+  /* v9 标识规则：仅多等韵 東/庚/麻/歌 标识带切韵等（[韻+等+聲]），
      其余只 [韻+聲]——与页2 韵母归一规则一致 */
   NORM_YM_DENG: { 東: "一三", 庚: "二三", 麻: "二三", 歌: "一三" },
 
-  /* v0.10 互认摄（多音字默认值打分用）：候选摄在段内无支持时，
+  /* v10 互认摄（多音字默认值打分用）：候选摄在段内无支持时，
      用互认摄的支持数加成——江宕/梗曾 ×2，止蟹/遇流效/果假 ×1 */
   SHE_ALLY: {
     江: { 宕: 2 }, 宕: { 江: 2 },
@@ -405,7 +466,7 @@ const P1 = {
     果: { 假: 1 }, 假: { 果: 1 },
   },
 
-  /* 读音标识（v0.9）：选定读音的「[韻+聲]」（多等韵 東/庚/麻/歌 为 [韻+等+聲]）；
+  /* 读音标识（v9）：选定读音的「[韻+聲]」（多等韵 東/庚/麻/歌 为 [韻+等+聲]）；
      拆列字段缺失时解析音韻地位串兜底 */
   markOf(c){
     const cd = (c.candidates || []).find(x => x.s === c.chosenKey);
@@ -419,12 +480,13 @@ const P1 = {
         if (!p) return c.chosen || "";
         ym = p.ym; dj = p.dj; tone = p.tone;
       }
+      if (ym === "麻" && dj === "四") dj = "三";   // 用户指定：爹的麻四视同麻三
       return this.NORM_YM_DENG[ym] ? ym + dj + tone : ym + tone;
     }
     return c.chosen || "";
   },
 
-  /* ---- 段内判定值一致性（v0.8）：忽略未定值字，按其余字判段 ----
+  /* ---- 段内判定值一致性（v8）：忽略未定值字，按其余字判段 ----
      人为指定 > 全部一致 > 混中占比最多 >70% 直接按多数（仍标红，保留修改框）
      > 混 > 全段无值 = 「未判定」（仅提示，不给修改框） */
   segCat(chars, bi){
@@ -442,7 +504,7 @@ const P1 = {
     return "混";
   },
 
-  /* 段是否需要标红/给修改框（v0.8）：
+  /* 段是否需要标红/给修改框（v8）：
      有不一致（无论是否已按多数判定）→ 标红+修改框；全段无值 → 标红无框 */
   segWarn(chars){
     if (!chars.length) return { red: false, editable: false, majority: false };
@@ -466,7 +528,203 @@ const P1 = {
     this.buildJudge();
     this.buildStatus();
     this.state.srcText = src;
+    if (this.state.mode === "convert"){
+      this.state.convText = src;
+      this.convertRun();
+      return;
+    }
     this.recompute();
+  },
+
+  applyMode(){
+    const st = this.state;
+    const conv = st.mode === "convert";
+    const ex = document.getElementById("p1-fmt-extract");
+    const cf = document.getElementById("p1-fmt-convert");
+    const ta = document.getElementById("p1-input");
+    const note = document.getElementById("p1-mode-note");
+    if (ex) ex.style.display = conv ? "none" : "";
+    if (cf) cf.style.display = conv ? "" : "none";
+    if (ta) ta.placeholder = conv
+      ? "每行一个韵段，可用简体；系统转繁体并给多音字加读音标识……"
+      : "在此粘贴按上述格式整理好的韵文文本……";
+    if (note) note.textContent = conv
+      ? "转换：逐行简转繁并给多音字加[韻+聲]标识，输出为繁体。"
+      : "提取：按标题分段的韵文，取行尾韵脚字。";
+    const out = document.getElementById("p1-out");
+    if (out) out.innerHTML = "";
+    st.results = null; st.convRows = null;
+  },
+
+  convertRun(){
+    if (!String(this.state.convText || "").trim()){
+      toast("请先输入或导入韵文文本");
+      return;
+    }
+    const st = this.state;
+    const rows = this.convertLines(st.convText);
+    st.convRows = rows;
+    const chars = rows.reduce((n, r) => n + r.items.length, 0);
+    const poly = rows.reduce((n, r) => n + r.items.filter(c => c.status === "poly").length, 0);
+    const miss = rows.reduce((n, r) => n + r.items.filter(c => c.status === "missing").length, 0);
+    const s2t = rows.reduce((n, r) => n + r.items.filter(c => c.s2tCands).length, 0);
+    st.stats = { segs: rows.length, rhymes: chars, poly, missing: miss, s2t,
+                 skippedLines: 0, badLines: 0 };
+    st.results = rows.map((r, i) => ({ no: i + 1, bi: i, title: r.src, chars: r.items }));
+    this.renderResults();
+  },
+
+  convGlyphs(line, li){
+    const st = this.state;
+    const out = [];
+    let i = 0, idx = 0;
+    const isCJK = ch => CJK_ONE_RE.test(ch);
+    const glyphOf = src => {
+      const s2t = this.charMap.get(src);
+      const cands = this.charCands(src);
+      const base = (s2t && s2t.length) ? s2t : ((cands && cands.length) ? cands : [src]);
+      const pool = [...new Set(base.concat(cands || []))];
+      let ch;
+      if (this.CONV_PREF[src]) ch = this.CONV_PREF[src];
+      else if (this.CONV_KEEP.has(src)) ch = src;
+      else ch = this.commonGlyph(base);
+      if (!pool.includes(ch)) pool.unshift(ch);
+      return { ch, pool };
+    };
+    const push = (src, g, pos, mark) => {
+      const key = "conv:" + li + ":" + idx;
+      let ch = g.ch;
+      const pick = st.s2tPos[key];
+      if (pick && g.pool.includes(pick)) ch = pick;
+      out.push({ src, ch, pool: g.pool, pos: pos || "", mark: mark || "", key });
+      idx++;
+    };
+    while (i < line.length){
+      const ch = line[i];
+      if (isCJK(ch) && line[i + 1] === "("){
+        const j = line.indexOf(")", i + 2);
+        if (j > i + 2){
+          const pos = line.slice(i + 2, j).trim();
+          if (parseStatus(pos)){ push(ch, glyphOf(ch), pos, ""); i = j + 1; continue; }
+        }
+      }
+      if (isCJK(ch) && line[i + 1] === "["){
+        const j = line.indexOf("]", i + 2);
+        if (j > i + 2){
+          const inside = line.slice(i + 2, j).trim();
+          if (parseStatus(inside)) push(ch, glyphOf(ch), inside, "");
+          else push(ch, glyphOf(ch), "", inside);
+          i = j + 1; continue;
+        }
+      }
+      const ps = this.phraseIndex && this.phraseIndex.get(ch);
+      let hit = null;
+      if (ps){
+        for (const p of ps){
+          if (this.CONV_NO_PHRASE.has(p[0])) continue;
+          if (line.startsWith(p[0], i)){ hit = p; break; }
+        }
+      }
+      if (hit){
+        for (const c of hit[1]) push(hit[0], { ch: c, pool: [c] }, "", "");
+        i += hit[0].length;
+        continue;
+      }
+      i++;
+      if (!isCJK(ch)) continue;
+      push(ch, glyphOf(ch), "", "");
+    }
+    return out;
+  },
+
+  convertLines(text){
+    const st = this.state;
+    const lines = String(text || "").split(/\r\n|\r|\n/)
+      .map(s => s.trim()).filter(Boolean);
+    return lines.map((line, li) => {
+      const items = [];
+      for (const g of this.convGlyphs(line, li)){
+        const j = this.judgeChar(g.ch);
+        const c = { srcCh: g.src, ch: g.ch,
+                    s2tCands: g.pool.length > 1 ? g.pool : null,
+                    s2tKey: g.pool.length > 1 ? g.key : null,
+                    status: j.status, candidates: j.candidates,
+                    chosenKey: null, chosen: null, yunmu: "", she: "",
+                    key: g.key, li: 0, fixed: false };
+        const setCd = cd => {
+          c.chosenKey = cd.s; c.chosen = cd.v;
+          c.yunmu = cd.yunmu || cd.ym || ""; c.she = cd.she || "";
+        };
+        if (j.candidates.length && j.status !== "missing")
+          setCd(j.candidates[0]);
+        if (g.pos){
+          const hit = c.candidates.find(x => x.s === g.pos);
+          if (hit){ setCd(hit); c.fixed = true; }
+        } else if (g.mark){
+          const hit = c.candidates.find(x => this.sToMark(x.s) === g.mark);
+          if (hit){ setCd(hit); c.fixed = true; }
+        } else if (st.polyChoices[c.key] &&
+                   c.candidates.some(x => x.s === st.polyChoices[c.key])){
+          setCd(c.candidates.find(x => x.s === st.polyChoices[c.key]));
+          c.fixed = true;
+        }
+        items.push(c);
+      }
+      items.forEach(c => {
+        if (c.status !== "poly" || c.fixed) return;
+        const others = items.filter(x => x !== c && x.chosenKey);
+        const cnt = {}, rcnt = {}, scnt = {};
+        others.forEach(x => {
+          cnt[x.chosen] = (cnt[x.chosen] || 0) + 1;
+          if (x.yunmu) rcnt[x.yunmu] = (rcnt[x.yunmu] || 0) + 1;
+          if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1;
+        });
+        let best = null, bs = -1;
+        c.candidates.forEach(cd => {
+          const ally = this.SHE_ALLY[cd.she] || {};
+          let aScore = 0;
+          Object.keys(ally).forEach(k => { aScore += (scnt[k] || 0) * ally[k]; });
+          const s = (cnt[cd.v] || 0) * 100 +
+            (rcnt[cd.yunmu] || 0) * 5 +
+            (scnt[cd.she] || 0) * 3 + aScore;
+          if (s > bs){ bs = s; best = cd; }
+        });
+        if (best && bs <= 0){
+          const cp = this.commonReading(c.ch);
+          const cc = c.candidates.find(x => x.s === cp);
+          if (cc) best = cc;
+        }
+        if (best){
+          c.chosenKey = best.s; c.chosen = best.v;
+          c.yunmu = best.yunmu || best.ym || ""; c.she = best.she || "";
+        }
+      });
+      const out = items.map(c => c.ch +
+        (st.markPoly && c.status === "poly" ? "[" + this.markOf(c) + "]" : "")).join("");
+      return { src: line, out, items };
+    });
+  },
+
+  recomputeCurrent(){
+    if (this.state.mode === "convert") this.convertRun();
+    else this.recompute();
+  },
+
+  /* 页1 用户改动后：同源的页2/页3 跟着重建 */
+  notifySiblings(){
+    if (typeof P2Graph !== "undefined" && P2Graph.canvas &&
+        (P2Graph.autoDone || (P2Graph.nodes && P2Graph.nodes.length))){
+      try{
+        if (P2Graph.src === "p1") P2Graph.buildFromP1();
+        else P2Graph.applyExternalSegments(this.exportSegs());
+      }catch(e){ /* 页2 未就绪时忽略 */ }
+    }
+    if (typeof P3 !== "undefined" && P3.segs && P3.segs.length){
+      try{
+        if (P3.src === "p1") P3.fromP1(true);
+        else P3.applyExternalSegments(this.exportSegs());
+      }catch(e){ /* 页3 未就绪时忽略 */ }
+    }
   },
 
   /* 每次选择（简繁逐位 / 多音字读音 / 段判定值）变化后都从这里重算 */
@@ -489,10 +747,10 @@ const P1 = {
         let ch = srcCh;
         if (s2tCands){
           stats.s2t++;
-          ch = st.s2tPos[sKey] || s2tCands[0];   // 建议项 = 第一候选
+          ch = st.s2tPos[sKey] || this.commonGlyph(s2tCands);   // 建议项 = 常见形
         }
         const j = this.judgeChar(ch);
-        let chosenKey = null, chosen = null;
+        let chosenKey = null, chosen = null, fixed = false;
         if (j.candidates.length && j.status !== "missing"){
           chosenKey = j.candidates[0].s;          // 音韻地位串 = 读音唯一键
           chosen = j.candidates[0].v;
@@ -503,24 +761,30 @@ const P1 = {
             j.candidates.some(c => c.s === st.polyChoices[key])){
           chosenKey = st.polyChoices[key];
           chosen = j.candidates.find(c => c.s === chosenKey).v;
+        } else if (r.pos || r.mark){
+          /* 输入中的预置读音优先于默认首音，用户再选后由 polyChoices 覆盖 */
+          const hit = r.pos
+            ? j.candidates.find(c => c.s === r.pos)
+            : j.candidates.find(c => this.sToMark(c.s) === r.mark);
+          if (hit){ chosenKey = hit.s; chosen = hit.v; fixed = true; }
         }
         chars.push({ srcCh, s2tCands, s2tKey: s2tCands ? sKey : null,
                      ch, status: j.status, candidates: j.candidates,
-                     chosen, chosenKey, key, li });   // li=行下标（页2 改读音回写用）
+                     chosen, chosenKey, fixed, key, li });   // li=行下标（页2 改读音回写用）
       });
       stats.segs++;
       stats.rhymes += chars.length;
       results.push({ no: results.length + 1, bi, title, chars });
     });
 
-    /* v0.9c：先算各字初始韵母/摄（默认第一候选）——供多音字打分比较 */
+    /* v9c：先算各字初始韵母/摄（默认第一候选）——供多音字打分比较 */
     results.forEach(r => r.chars.forEach(c => {
       const cd = c.candidates.find(x => x.s === c.chosenKey) || c.candidates[0] || null;
       c.yunmu = cd ? (cd.yunmu || cd.ym || "") : "";
       c.she = cd ? (cd.she || "") : "";
     }));
 
-    /* 多音字默认值倾向（v0.9b，针对所有多音字）：
+    /* 多音字默认值倾向（v9b，针对所有多音字）：
        主分 = 候选判定值的段内支持数（×100）
        + 候选韵母的段内支持数（×5）
        + 候选所摄的段内支持数（×3）——三级全部按支持数加权。 */
@@ -533,6 +797,7 @@ const P1 = {
           c.chosen = c.candidates.find(x => x.s === c.chosenKey).v;
           return;
         }
+        if (c.fixed) return;
         const others = r.chars.filter(x => x !== c && x.chosen);
         const cnt = {};
         others.forEach(x => { cnt[x.chosen] = (cnt[x.chosen] || 0) + 1; });
@@ -542,7 +807,7 @@ const P1 = {
         others.forEach(x => { if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1; });
         let best = null, bs = -1;
         c.candidates.forEach(cd => {
-          /* v0.10：互认摄支持数——江宕/梗曾 ×2，止蟹/遇流效/果假 ×1 */
+          /* v10：互认摄支持数——江宕/梗曾 ×2，止蟹/遇流效/果假 ×1 */
           const ally = this.SHE_ALLY[cd.she] || {};
           let aScore = 0;
           Object.keys(ally).forEach(k => { aScore += (scnt[k] || 0) * ally[k]; });
@@ -551,6 +816,11 @@ const P1 = {
             (scnt[cd.she] || 0) * 3 + aScore;
           if (s > bs){ bs = s; best = cd; }
         });
+        if (best && bs <= 0){
+          const cp = this.commonReading(c.ch);
+          const cc = c.candidates.find(x => x.s === cp);
+          if (cc) best = cc;
+        }
         if (best){ c.chosenKey = best.s; c.chosen = best.v; }
       });
     });
@@ -573,17 +843,19 @@ const P1 = {
     if (!st.results){ out.innerHTML = ""; return; }
     out.innerHTML = "";
 
-    /* ① 统计行（v0.9：筛选功能整体移到下方筛选面板） */
+    /* ① 统计行（v9：筛选功能整体移到下方筛选面板） */
     const mixedCount = st.results.filter(r => this.segWarn(r.chars).red).length;
     const s = st.stats;
     const stat = document.createElement("div");
     stat.className = "stats-line";
-    stat.innerHTML = "共 " + s.segs + " 段 · " + s.rhymes + " 个韵脚字 · 多音字 " +
+    stat.innerHTML = "共 " + s.segs + " 段 · " + s.rhymes +
+      (st.mode === "convert" ? " 字 · 多音字 " : " 个韵脚字 · 多音字 ") +
       s.poly + " 处（待确认） · 未定值 " + s.missing + " 字 · 判定不一致段 " +
-      mixedCount + " · 跳过无标点行 " + s.skippedLines + " · 异常行 " + s.badLines;
+      mixedCount + " · 跳过无标点行 " + s.skippedLines + " · 异常行 " + s.badLines +
+      ' · <span class="mount-note" style="margin:0">右击字可看《廣韻》释义</span>';
     out.appendChild(stat);
 
-    /* ①b 筛选面板（v0.9：分类 + 判定值多选 + 摄多选（同字联动）+ 搜字） */
+    /* ①b 筛选面板（v9：分类 + 判定值多选 + 摄多选（同字联动）+ 搜字） */
     const SHE_LIST = ["通","江","止","遇","蟹","臻","山","效","果","假",
                       "宕","梗","曾","流","深","咸"];
     const fsel = document.createElement("div");
@@ -632,7 +904,7 @@ const P1 = {
       this.renderResults();
     });
 
-    /* ② 结果表（v0.9：segVisible 统一判定；行尾「隐藏」按钮） */
+    /* ② 结果表（v9：segVisible 统一判定；行尾「隐藏」按钮） */
     const table = document.createElement("div");
     table.className = "panel";
     let html = '<table><thead><tr><th style="width:52px">编号</th>' +
@@ -675,10 +947,10 @@ const P1 = {
               const label = this.polyOptionLabel(cd);
               return '<option value="' + esc(cd.s) + '"' +
                 (cd.s === c.chosenKey ? " selected" : "") +
-                ' title="' + esc(cd.s) + '">' + esc(label) + '</option>';
+                '>' + esc(label) + '</option>';
             }).join("") + '</select></span>';
         } else if (c.status === "missing"){
-          /* v0.7：未定值 → 用户手动填写音韻地位（如 端一東平），判定值自动推 */
+          /* v7：未定值 → 用户手动填写音韻地位（如 端一東平），判定值自动推 */
           html += '<span class="jch miss"><span class="jchar">' + esc(c.ch) +
             '</span><input class="manual-status" data-mch="' + esc(c.ch) +
             '" value="' + esc(st.manualStatus[c.ch] || "") +
@@ -728,7 +1000,7 @@ const P1 = {
       out.appendChild(hd);
     }
 
-    /* ③ 输出形式与导出（v0.9：筛选只保留上方统计行一处（显示=导出），
+    /* ③ 输出形式与导出（v9：筛选只保留上方统计行一处（显示=导出），
           两种输出形式都遵循它；结果不落盘） */
     const cats = [...new Set(st.results.map(r => this.segCat(r.chars, r.bi)))]
       .filter(c => c !== "—");
@@ -780,28 +1052,28 @@ const P1 = {
     out.querySelectorAll("select[data-skey]").forEach(sel =>
       sel.addEventListener("change", ev => {
         st.s2tPos[ev.target.dataset.skey] = ev.target.value;
-        this.recompute();
+        this.recomputeCurrent();
       }));
     out.querySelectorAll("select.poly-sel[data-key]").forEach(sel =>
       sel.addEventListener("change", ev => {
         st.polyChoices[ev.target.dataset.key] = ev.target.value;
-        this.recompute();
+        this.recomputeCurrent();
       }));
     out.querySelectorAll("select[data-seg]").forEach(sel =>
       sel.addEventListener("change", ev => {
         st.segChoices[ev.target.dataset.seg] = ev.target.value;
-        this.recompute();
+        this.recomputeCurrent();
       }));
-    /* v0.7：手动填写音韵地位（未定值字），按字生效（同字跨段共享） */
+    /* v7：手动填写音韵地位（未定值字），按字生效（同字跨段共享） */
     out.querySelectorAll("input.manual-status").forEach(inp =>
       inp.addEventListener("change", ev => {
         const ch = ev.target.dataset.mch;
         const v = ev.target.value.trim();
         if (v) st.manualStatus[ch] = v;
         else delete st.manualStatus[ch];
-        this.recompute();
+        this.recomputeCurrent();
     }));
-    /* v0.9：人为隐藏 / 恢复显示韵段 */
+    /* v9：人为隐藏 / 恢复显示韵段 */
     out.querySelectorAll("button.seg-hide").forEach(btn =>
       btn.addEventListener("click", ev => {
         const bi = ev.target.dataset.hb;
@@ -817,10 +1089,21 @@ const P1 = {
         st.forcedSegs[bi] = true;
         this.renderResults();
       }));
+    /* 释义：任意字右击（手机长按） */
+    if (!this._glossCtxBound){
+      this._glossCtxBound = true;
+      out.addEventListener("contextmenu", ev => {
+        const j = ev.target.closest(".jch");
+        if (!j) return;
+        const el = j.querySelector(".jchar");
+        const ch = el ? el.textContent.trim() : "";
+        if (ch.length === 1){ ev.preventDefault(); showGlossPopup(ch, ev); }
+      });
+    }
   },
 
   /* ---- 导出 ----
-     v0.6/v0.7：筛选只有 viewFilter 一个（显示=导出），outMode 只决定行格式；
+     v6/v7：筛选只有 viewFilter 一个（显示=导出），outMode 只决定行格式；
      多音字标识 = 「字[韻+等+聲]」（如 思[之三平]） */
   exportRows(){
     const st = this.state;
@@ -840,7 +1123,7 @@ const P1 = {
     return this.state.results.filter(r => allow.has(r.no))
       .map(r => r.chars.map(c => ({
         ch: c.ch, val: c.status === "poly" ? this.markOf(c) : "",
-        ym: c.yunmu || "", li: c.li })));
+        ym: c.yunmu || "", li: c.li, pos: c.chosenKey || "" })));
   },
 
   /* 段元数据（与 exportSegs 段序一致）：bi=results 下标、no=段号（页2 回写定位） */
@@ -900,7 +1183,7 @@ const P1 = {
     toast("已导出 TXT");
   },
 
-  /* Excel 导出（v0.8：真 .xlsx，零依赖自写 zip+OOXML） */
+  /* Excel 导出（v8：真 .xlsx，零依赖自写 zip+OOXML） */
   exportXls(){
     const rows = this.exportRows();
     const data = rows.map(r => this.state.outMode === "all"
@@ -930,8 +1213,11 @@ const P1 = {
   /* ---- 示例：载入 / 下载（示例/姜白石词.txt，含换韵实例） ---- */
   async loadExample(){
     try{
-      document.getElementById("p1-input").value = await fetchText(this.EXAMPLE);
-      toast("已载入示例：姜白石词（含换韵）");
+      const conv = this.state.mode === "convert";
+      const file = conv ? this.CONV_EXAMPLE : this.EXAMPLE;
+      document.getElementById("p1-input").value = await fetchText(file);
+      toast(conv ? "已载入转换示例（简体输入）"
+                 : "已载入示例：姜白石词（含换韵）");
     }catch(e){
       toast("示例载入失败：" + humanFetchError(e));
     }
@@ -939,8 +1225,10 @@ const P1 = {
 
   async downloadExample(){
     try{
-      downloadFile("姜白石词示例.txt", await fetchText(this.EXAMPLE),
-        "text/plain;charset=utf-8");
+      const conv = this.state.mode === "convert";
+      const file = conv ? this.CONV_EXAMPLE : this.EXAMPLE;
+      downloadFile(conv ? "转换示例.txt" : "姜白石词示例.txt",
+        await fetchText(file), "text/plain;charset=utf-8");
       toast("已下载示例文件");
     }catch(e){
       toast("示例下载失败：" + humanFetchError(e));
@@ -951,19 +1239,33 @@ const P1 = {
 /* ============ 页面注册：① 韵段提取 ============ */
 registerPage({
   id: "p1",
-  nav: "① 韵段提取",
-  title: "韵段提取",
+  nav: "① 韵段提取与转换",
+  title: "韵段提取与转换",
   tag: { text: "已开发", cls: "tag-ok" },
-  desc: "1. 输入预处理好的韵文文本（格式见下），可自动处理字形（简繁转换、异体转换，输入字形优先，候选下拉给出其它字形）、拆段、提取韵脚字并查判定表；<br>2. 多音字逐位选择（默认值倾向整段同声同摄），「混合」的段可人为指定判定值；<br>3. 筛选结果显示 = 导出范围，导出时多音字可附加读音标识（字[韵+声]，如 思[之平]），可复制 / 导出 TXT / 导出 Excel，不写入任何数据文件。",
+  desc: "本页两种模式：<br>" +
+    "1. <b>提取</b>：输入按标题分段、韵脚处断行的韵文，自动处理字形（简繁转换、异体转换，输入字形优先，候选下拉给出其它字形）、拆段、提取韵脚字并查判定表；多音字逐位选择（默认值倾向整段同声同摄），「混合」的段可人为指定判定值；筛选结果显示 = 导出范围，可复制 / 导出 TXT / 导出 Excel。<br>" +
+    "2. <b>转换</b>：每行一个韵段，允许简体；系统先转繁体再处理，多音字按同一套倾向选音并加 [韻+聲] 标识，输出为繁体；按钮与提取模式相同。",
   deps: ["中古韵字判定表.csv", "中古多音字表.csv", "异体字表.csv",
-         "简繁词组.csv", "中古音韵地位表.csv"],
+         "简繁词组.csv", "中古音韵地位表.csv", "广韵释义表.csv", "生僻字表.csv"],
 
   mount(el){
     el.innerHTML = "";
     el.appendChild(buildHead(this));
 
+    const modebar = document.createElement("div");
+    modebar.className = "panel";
+    modebar.innerHTML =
+      "<h3>模式</h3>" +
+      '<div class="opt-row">' +
+      '<label><input type="radio" name="p1-mode" value="extract" checked> 提取（韵脚字）</label>' +
+      '<label><input type="radio" name="p1-mode" value="convert"> 转换（简体→繁体＋多音标识）</label>' +
+      "</div>" +
+      '<div class="mount-note" id="p1-mode-note">提取：按标题分段的韵文，取行尾韵脚字。</div>';
+    el.appendChild(modebar);
+
     const fmt = document.createElement("div");
     fmt.className = "panel";
+    fmt.id = "p1-fmt-extract";
     fmt.innerHTML =
       '<h3>输入格式（与原 Excel 工作流一致）</h3>' +
       '<div class="fmt-box">' +
@@ -972,6 +1274,7 @@ registerPage({
       '<li><b>韵段之间空一行</b>；</li>' +
       '<li><b>换韵处把标题行再写一遍</b>（题名加序号区分）；</li>' +
       '<li>每段<b>首行为标题</b>（词牌 + 题名）；允许输入简体，系统先转繁体再处理，输出为繁体。</li>' +
+      '<li>韵脚后可写 <b>字[韻+等+聲]</b> 或 <b>字(音韻地位)/字[音韻地位]</b> 预置读音（如 思[之平]、去(溪開三C魚上)），预置优先于段内打分。</li>' +
       '</ol>' +
       '<pre>虞美人 春花秋月何时了1      ← 标题行（词牌 + 题名，换韵加序号）\n' +
       '春花秋月何时了，\n' +
@@ -982,6 +1285,25 @@ registerPage({
       '故国不堪回首月明中。      ← 新韵段：韵脚「风」「中」</pre>' +
       '</div>';
     el.appendChild(fmt);
+
+    const cfmt = document.createElement("div");
+    cfmt.className = "panel";
+    cfmt.id = "p1-fmt-convert";
+    cfmt.style.display = "none";
+    cfmt.innerHTML =
+      '<h3>转换模式</h3>' +
+      '<div class="fmt-box">' +
+      '<ol class="step-list">' +
+      '<li><b>每行一个韵段</b>（不需要标题与标点）；</li>' +
+      '<li>允许输入简体；系统先转繁体再处理，<b>输出为繁体</b>；</li>' +
+      '<li>韵脚后可写 <b>字[韻+等+聲]</b> 或 <b>字(音韻地位)/字[音韻地位]</b> 预置读音（如 思[之平]、去(溪開三C魚上)），预置优先于段内打分。</li>' +
+      '</ol>' +
+      '<pre>时枝思携徊知题飞晖非萋衣\n' +
+      '↑ 简体输入\n' +
+      '時枝思[之平]攜徊知題[齊平]飛暉非萋衣[微平]\n' +
+      '↑ 转换结果</pre>' +
+      '</div>';
+    el.appendChild(cfmt);
 
     const panel = document.createElement("div");
     panel.className = "panel";
@@ -997,6 +1319,7 @@ registerPage({
       '<input type="file" id="p1-file" accept=".txt,text/plain" class="hidden">' +
       '</div>' +
       '<div class="mount-note">示例为姜白石词（含换韵实例）。' +
+      '页1 改动会同步已生成的页2/页3；相同韵段才更新，其余不动。' +
       '判定表 / 简繁表等数据更新后会自动重新载入，重新点击「开始处理」即按最新数据计算；' +
       '处理结果不写入任何数据文件。</div>';
     el.appendChild(panel);
@@ -1010,11 +1333,17 @@ registerPage({
       document.getElementById("p1-input").value = "";
       document.getElementById("p1-out").innerHTML = "";
       P1.state.results = null;
+      P1.state.convRows = null;
       P1.state.s2tPos = {};
       P1.state.polyChoices = {};
       P1.state.segChoices = {};
       P1.state.manualStatus = {};
     });
+    modebar.querySelectorAll('input[name="p1-mode"]').forEach(r =>
+      r.addEventListener("change", ev => {
+        P1.state.mode = ev.target.value;
+        P1.applyMode();
+      }));
     panel.querySelector("#p1-import").addEventListener("click", () =>
       document.getElementById("p1-file").click());
     panel.querySelector("#p1-file").addEventListener("change", ev => {
@@ -1026,6 +1355,7 @@ registerPage({
       P1.loadExample());
     panel.querySelector("#p1-example-dl").addEventListener("click", () =>
       P1.downloadExample());
+    P1.applyMode();
   },
 
   render(){ /* 数据源不展示；数据更新后重新「开始处理」即可 */ }

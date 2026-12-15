@@ -55,28 +55,15 @@ const App = {
   }
 };
 
-/* ---------- 全局配置（data/全局配置.csv → 页头/标题） ---------- */
-const CONFIG_FILE = "全局配置.csv";
+/* ---------- 站点信息（原 data/全局配置.csv，2026-12-15 内联：只在页头展示） ---------- */
+const SITE_INFO = { name: "古汉语押韵分析平台", version: "14" };
 
-function applyConfigMap(){
-  const d = DataHub.get(CONFIG_FILE);
-  if (!d || !d.objects) return;
-  const map = {};
-  d.objects.forEach(o => { if (o.key) map[o.key] = o.value; });
-  if (map.site_name){
-    document.getElementById("brand-text").textContent = map.site_name;
-    document.title = map.site_name;
-  }
-  if (map.version){
-    const ver = document.getElementById("brand-ver");
-    if (ver) ver.textContent = "v" + map.version;   // v0.9：页头版本随配置走
-  }
-}
-
-async function loadConfig(){
-  DataHub.onChange(CONFIG_FILE, applyConfigMap);
-  await DataHub.load(CONFIG_FILE);
-  applyConfigMap();
+function applySiteInfo(){
+  const bt = document.getElementById("brand-text");
+  if (bt) bt.textContent = SITE_INFO.name;
+  document.title = SITE_INFO.name;
+  const ver = document.getElementById("brand-ver");
+  if (ver) ver.textContent = "v" + SITE_INFO.version;
 }
 
 /* ---------- 服务器连接状态 ---------- */
@@ -87,7 +74,8 @@ function setConn(ok, text){
 
 /* ---------- 启动：先更新数据，再进入 ---------- */
 const BOOT_TABLES = ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
-                     "异体字表.csv", "简繁词组.csv", "生僻字表.csv", "全局配置.csv"];
+                     "中古拟音表.csv", "异体字表.csv", "简繁词组.csv", "生僻字表.csv",
+                     "广韵释义表.csv"];
 
 async function boot(){
   App.buildNav();
@@ -121,7 +109,7 @@ async function boot(){
 
   const enter = () => {
     if (scr) scr.remove();
-    loadConfig();
+    applySiteInfo();
     if (location.protocol === "file:"){
       setConn(true, "离线模式 · 内置数据快照");
     } else {

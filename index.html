@@ -9,7 +9,7 @@
 <body>
 
 <header>
-  <div class="brand"><span id="brand-text">古汉语押韵分析平台</span><span class="badge" id="brand-ver">v0.6</span></div>
+  <div class="brand"><span id="brand-text">古汉语押韵分析平台</span><span class="badge" id="brand-ver">v14</span></div>
   <nav id="nav"></nav>
   <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">连接中…</span></div>
 </header>
@@ -24,9 +24,9 @@
     <div id="boot-status" class="mount-note">正在检查数据…</div>
     <div style="margin-top:12px">
       <button id="boot-last" class="btn-primary boot-row">进入上次打开的位置</button>
-      <button class="boot-row" data-boot-page="p1">① 分析韵段押韵（第 1 页）</button>
-      <button class="boot-row" data-boot-page="p3">③ 押韵分析（第 3 页）</button>
-      <button class="boot-row" data-boot-page="p5">⑤ 查询音韵地位与拟音（第 5 页）</button>
+      <button class="boot-row" data-boot-page="p1">分析韵段押韵（第 1 页）</button>
+      <button class="boot-row" data-boot-page="p5">查询音韵地位与拟音（第 5 页）</button>
+      <button class="boot-row" data-boot-page="p6">写韵文查同韵字（第 6 页）</button>
     </div>
     <div class="btn-row" style="margin-top:10px">
       <button id="boot-update" class="btn-primary">更新数据</button>
@@ -39,8 +39,9 @@
 <footer>
   数据层目录：<code>data/</code>（直接双击 <code>index.html</code> 打开即可用；启动时先在本页「更新数据」。
   改过 CSV 后请运行 <code>python tools/build_data_bundle.py</code> 重建离线快照，再刷新本页）<br>
-  致谢：中古音韵地位与异体字转换数据由 <b>untPhesoca</b> 提供，上古音韵地位采用
+  致谢：中古音韵地位、异体字转换数据、《廣韻》逐字释义由 <b>untPhesoca</b> 提供，上古音韵地位采用
   <b>Nulll</b> 的 PBOC 体系，韵脚提取逻辑与离合指数计算方法参考了 <b>msoeg</b> 的表格。<br>
+  制作使用模型：Deepseek-V4.1-Flash系列、Qwen-3.8-Flash、Minimax-M3.1-Flash、GLM-5.3-Flash。<br>
   预设拟音：
   <table>
     <thead><tr><th>拟音名（暂定）</th><th>大致参考时期（边界模糊，请按需选择）</th><th>参考</th></tr></thead>
@@ -68,7 +69,7 @@
      模块加载顺序（改模块请到对应文件，不要在这里堆代码）：
      js/core/utils.js    工具 + 页面注册表
      js/core/datahub.js  数据中枢（CSV 热更新接收端）
-     js/pages/p1.js      页1 · 韵段提取
+     js/pages/p1.js      页1 · 韵段提取与转换
      js/pages/p2.js      页2 · 韵脚力导向图
      js/pages/p3.js      页3 · 中古韵分析（预留）
      js/pages/p4.js      页4 · 押韵分析（超切）（预留）
