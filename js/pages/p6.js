@@ -801,7 +801,7 @@ const P6 = {
     const sel = this.state.sel;
 
     let ctrl = '<div class="opt-row" style="flex-wrap:wrap;gap:10px">' +
-      '<label>韵脚：<input id="p6-ch" type="text" maxlength="4" placeholder="默认字：人" style="width:86px;text-align:center" value="' + esc(this.state.query) + '"></label>' +
+      '<label>韵脚：<input id="p6-ch" type="text" enterkeyhint="search" maxlength="4" placeholder="默认字：人" style="width:86px;text-align:center" value="' + esc(this.state.query) + '"></label>' +
       '<label>声调：<select id="p6-tone">' +
       '<option value="strict"' + (this.state.toneMode === "strict" ? " selected" : "") + ">不同声调不相押</option>" +
       '<option value="shangqu"' + (this.state.toneMode === "shangqu" ? " selected" : "") + ">仅上去通押</option>" +

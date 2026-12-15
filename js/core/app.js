@@ -20,6 +20,15 @@ const App = {
       a.dataset.page = p.id;
       nav.appendChild(a);
     });
+    const head = document.querySelector("header");
+    const btn = document.getElementById("nav-toggle");
+    const setNavOpen = open => {
+      head.classList.toggle("nav-open", open);
+      btn.textContent = open ? "收起目录" : "目录";
+      btn.setAttribute("aria-expanded", String(open));
+    };
+    btn.onclick = () => setNavOpen(!head.classList.contains("nav-open"));
+    nav.onclick = e => { if (e.target.closest("a")) setNavOpen(false); };
   },
 
   async route(){

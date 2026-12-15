@@ -71,6 +71,7 @@ const P2Graph = {
       canvas.style.width = w + "px";
       canvas.style.height = h + "px";
       this.dpr = dpr;
+      this.w = w; this.h = h;
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this.cx = w / 2;
       this.cy = h / 2;
@@ -1578,30 +1579,84 @@ const P2Graph = {
      v8：单击节点=选中到「单字改色」输入框（繁简都认）；双击节点=显示含该字的韵段 */
   bindEvents(){
     const cv = this.canvas;
-    cv.addEventListener("wheel", ev => {
-      ev.preventDefault();
-      const rect = cv.getBoundingClientRect();
-      const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
-      const k2 = Math.min(6, Math.max(0.2,
-        this.view.k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    cv.style.touchAction = "none";   // 手势由画布处理，否则单指拖拽会被当成页面滚动
+    const pts = new Map();
+    let pinch = null;
+    const local = ev => {
+      const r = cv.getBoundingClientRect();
+      return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    };
+    this._pinchInfo = a => {
+      const r = cv.getBoundingClientRect();
+      return { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1,
+               x: (a[0].x + a[1].x) / 2 - r.left,
+               y: (a[0].y + a[1].y) / 2 - r.top };
+    };
+    /* 以画布内 (mx,my) 为锚点缩放 */
+    this.zoomAt = (mx, my, factor) => {
+      const k2 = Math.min(6, Math.max(0.2, this.view.k * factor));
       const r = k2 / this.view.k;
       this.view.x = mx - (mx - this.view.x) * r;
       this.view.y = my - (my - this.view.y) * r;
       this.view.k = k2;
       this.wake();
+    };
+    this.zoomBy = f => this.zoomAt(this.cx, this.cy, f);
+    /* 适应窗口：把所有节点缩放进可视范围 */
+    this.fitView = () => {
+      if (!this.nodes.length || !this.w) return;
+      let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+      for (const n of this.nodes){
+        a = Math.min(a, n.x - n.fs); c = Math.max(c, n.x + n.fs);
+        b = Math.min(b, n.y - n.fs); d = Math.max(d, n.y + n.fs);
+      }
+      const pad = 20;
+      const k = Math.min(6, Math.max(0.2, Math.min(
+        (this.w - pad * 2) / Math.max(1, c - a),
+        (this.h - pad * 2) / Math.max(1, d - b))));
+      this.view.k = k;
+      this.view.x = this.w / 2 - k * (a + c) / 2;
+      this.view.y = this.h / 2 - k * (b + d) / 2;
+      this.wake();
+    };
+
+    cv.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      const p = local(ev);
+      this.zoomAt(p.x, p.y, ev.deltaY < 0 ? 1.12 : 1 / 1.12);
     }, { passive: false });
-    cv.addEventListener("mousedown", ev => {
-      if (ev.button !== 0) return;
-      const p = this.toWorld(ev);
-      const n = this.pick(p);
-      this._down = n ? { x: ev.clientX, y: ev.clientY, node: n } : null;
+
+    cv.addEventListener("pointerdown", ev => {
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pts.size === 2){                 // 第二指落下：放弃拖拽，改捏合
+        if (this.drag && this.drag.node) this.drag.node.fixed = false;
+        this.drag = null; this._down = null;
+        pinch = this._pinchInfo([...pts.values()]);
+        return;
+      }
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+      const n = this.pick(this.toWorld(ev));
+      this._down = n ? { x: ev.clientX, y: ev.clientY, node: n,
+                         t: Date.now(), touch: ev.pointerType !== "mouse" } : null;
       this.drag = n ? { node: n }
                     : { pan: true, sx: ev.clientX, sy: ev.clientY,
                         vx: this.view.x, vy: this.view.y };
       if (n){ n.fixed = true; this.alpha = Math.max(this.alpha, 0.35); }
       ev.preventDefault();
     });
-    window.addEventListener("mousemove", ev => {
+
+    cv.addEventListener("pointermove", ev => {
+      if (!pts.has(ev.pointerId)) return;
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pinch && pts.size >= 2){
+        const info = this._pinchInfo([...pts.values()]);
+        this.view.x += info.x - pinch.x;
+        this.view.y += info.y - pinch.y;
+        this.zoomAt(info.x, info.y, info.d / pinch.d);
+        pinch = info;
+        return;
+      }
       if (!this.drag) return;
       if (this.drag.pan){
         this.view.x = this.drag.vx + (ev.clientX - this.drag.sx);
@@ -1614,19 +1669,37 @@ const P2Graph = {
       }
       this.wake();
     });
-    window.addEventListener("mouseup", ev => {
-      /* 单击（位移 < 4px）节点 → 填入单字改色输入框 */
-      if (this._down && this.drag && this.drag.node){
+
+    const finish = ev => {
+      if (!pts.has(ev.pointerId)) return;
+      pts.delete(ev.pointerId);
+      if (pts.size < 2) pinch = null;
+      if (ev.type === "pointerup" && this._down && this.drag && this.drag.node){
+        /* 轻点（位移 < 4px）节点 → 改组；手机连点两下同一字 → 看所在韵段 */
         const dx = ev.clientX - this._down.x, dy = ev.clientY - this._down.y;
         if (dx * dx + dy * dy < 16){
-          this.showGroupMenu(this._down.node, ev);
+          const n = this._down.node;
+          const quick = this._lastTap && this._lastTap.node === n &&
+                        Date.now() - this._lastTap.t < 450;
+          const m = document.getElementById("p2-grpmenu");
+          if (this._down.touch && quick){
+            this._lastTap = null;
+            if (m) m.remove();
+            this.showSegPop(n);
+          } else {
+            this._lastTap = { node: n, t: Date.now() };
+            this.showGroupMenu(n, ev);
+          }
         }
       }
       this._down = null;
       if (this.drag && this.drag.node) this.drag.node.fixed = false;
       this.drag = null;
       this.wake();
-    });
+    };
+    cv.addEventListener("pointerup", finish);
+    cv.addEventListener("pointercancel", finish);
+    window.addEventListener("pointerup", finish);   // 捕获失败时的兜底
     /* 双击节点 → 显示包含该字的韵段 */
     cv.addEventListener("dblclick", ev => {
       const n = this.pick(this.toWorld(ev));
@@ -2178,6 +2251,9 @@ registerPage({
       '　高 <input type="number" id="p2-h" min="240" max="1400" step="20" value="800" style="width:76px">' +
       "</span>" +
       '<button id="p2-size">应用尺寸</button>' +
+      '<button id="p2-zin">视图放大</button>' +
+      '<button id="p2-zout">视图缩小</button>' +
+      '<button id="p2-zfit">适应窗口</button>' +
       '<span class="mount-note" style="margin:0">拖字微调 · 滚轮缩放 · 拖空白平移 · 单击字=改组 · 双击字=看所在韵段 · 右击字=改读音</span>' +
       "</div>" +
       '<div class="opt-row" style="margin-top:4px">' +
@@ -2358,6 +2434,29 @@ registerPage({
       });
     });
 
+    /* 触屏：HTML5 拖放在手机上不工作，改点选——点韵母选中，再点目标组即移入 */
+    yg.addEventListener("click", ev => {
+      if (!isTouchDevice()) return;
+      const chip = ev.target.closest(".chip");
+      if (chip){
+        const same = P2Graph._pickY === chip.dataset.y;
+        clearPickClasses(yg);
+        P2Graph._pickY = same ? null : chip.dataset.y;
+        P2Graph._pickFrom = same ? null : chip.dataset.from;
+        if (!same){
+          chip.classList.add("chip-pick");
+          toast("已选「" + chip.dataset.y + "」：再点目标组（含未分组池）即移入；再点它自己＝取消");
+        }
+        return;
+      }
+      if (!P2Graph._pickY) return;
+      if (ev.target.closest("input,button,select")) return;
+      const box = ev.target.closest(".gbox");
+      if (!box) return;
+      P2Graph.moveYunmu(P2Graph._pickY, P2Graph._pickFrom, box.dataset.g);
+      P2Graph._pickY = null; P2Graph._pickFrom = null;
+    });
+
     const setPasteUI = () => {
       document.getElementById("p2-paste").style.display =
         P2Graph.pasteOpen ? "" : "none";
@@ -2432,6 +2531,9 @@ registerPage({
     });
     panel.querySelector("#p2-relayout").addEventListener("click", () =>
       P2Graph.relayout());
+    panel.querySelector("#p2-zin").addEventListener("click", () => P2Graph.zoomBy(1.25));
+    panel.querySelector("#p2-zout").addEventListener("click", () => P2Graph.zoomBy(1 / 1.25));
+    panel.querySelector("#p2-zfit").addEventListener("click", () => P2Graph.fitView());
     panel.querySelector("#p2-size").addEventListener("click", () => {
       P2Graph.applySize(
         parseInt(document.getElementById("p2-w").value, 10) || 0,

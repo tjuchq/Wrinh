@@ -907,7 +907,7 @@ const P1 = {
     /* ② 结果表（v9：segVisible 统一判定；行尾「隐藏」按钮） */
     const table = document.createElement("div");
     table.className = "panel";
-    let html = '<table><thead><tr><th style="width:52px">编号</th>' +
+    let html = '<div class="tbl-wrap"><table><thead><tr><th style="width:52px">编号</th>' +
       '<th style="width:96px">分类</th><th style="width:230px">题名' +
       '</th><th>韵段（逐字 · 判定值）</th><th style="width:56px">操作</th></tr></thead><tbody>';
     st.results.forEach(r => {
@@ -981,7 +981,7 @@ const P1 = {
                                            : "从显示与导出中删去该段（可随时恢复）") + '">' +
         (st.forcedSegs[r.bi] ? "取消强制" : "隐藏") + '</button></td></tr>';
     });
-    html += '</tbody></table>';
+    html += '</tbody></table></div>';
     table.innerHTML = html;
     out.appendChild(table);
 

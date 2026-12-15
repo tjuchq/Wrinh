@@ -2684,8 +2684,10 @@ const P3 = {
       const lt = this.rowLines.has(ri) ? " p3-line-top" : "";
       html += '<tr><th class="p3-rh' + lt + (this.ipaCls(r.name).trim() ? " yin" : "") +
         '" data-g="' + ri +
-        '" title="按住 ≡ 上下拖动调顺序；右键＝加/去细黑分隔线">' +
-        '<span class="p3-handle" title="按住上下拖动">≡</span>' + esc(r.name) + '</th>' +
+        '" title="' + (isTouchDevice()
+          ? "点一下行头选中，再点另一行＝换顺序；长按＝加/去细黑分隔线"
+          : "按住 ≡ 上下拖动调顺序；右击＝加/去细黑分隔线") + '">' +
+        '<span class="p3-handle">≡</span>' + esc(r.name) + '</th>' +
         '<td class="p3-z' + lt + '">' + r.z + "</td>" +
         (relOn ? '<td class="p3-z' + lt + ' p3-relcol" data-ri="' + ri +
           '" title="右击查看 字次÷字频和 的计算式">' +
@@ -3289,6 +3291,47 @@ registerPage({
       });
     });
 
+    /* 触屏：拖放不可用 → 点韵母选中再点组＝移入；无选中韵母时点组头＝选中组，再点另一组＝换序 */
+    grp.addEventListener("click", ev => {
+      if (!isTouchDevice()) return;
+      const chip = ev.target.closest(".chip");
+      if (chip){
+        const same = P3._pickY === chip.dataset.y;
+        clearPickClasses(grp);
+        P3._pickY = same ? null : chip.dataset.y;
+        P3._pickFrom = same ? null : chip.dataset.from;
+        P3._pickG = null;
+        if (!same){
+          chip.classList.add("chip-pick");
+          toast("已选「" + chip.dataset.y + "」：再点目标组（含未分组池）即移入；再点它自己＝取消");
+        }
+        return;
+      }
+      if (ev.target.closest("input,button,select")) return;
+      const box = ev.target.closest(".gbox");
+      if (!box) return;
+      if (P3._pickY){
+        P3.moveYm(P3._pickY, P3._pickFrom, box.dataset.g);
+        P3._pickY = null; P3._pickFrom = null;
+        return;
+      }
+      const gi = parseInt(box.dataset.g, 10);
+      if (!isFinite(gi) || gi < 0){ P3._pickG = null; return; }
+      clearPickClasses(grp);
+      if (P3._pickG === gi){ P3._pickG = null; return; }
+      if (typeof P3._pickG === "number"){
+        const from = P3._pickG;
+        P3._pickG = null;
+        P3.moveGroup(from, gi);
+        toast("已把第 " + (from + 1) + " 组移到第 " + (gi + 1) + " 组位置");
+        return;
+      }
+      P3._pickG = gi;
+      box.classList.add("gbox-pick");
+      const nm = box.querySelector(".gname");
+      toast("已选「" + ((nm && nm.value) || ("第" + (gi + 1) + "组")) + "」：再点另一组＝交换位置；再点它自己＝取消");
+    });
+
     /* 韵段明细：单击＝改读音 · 双击＝看所在韵段 · 右键＝韵母移组 */
     let p3clickTimer = null;
     const seglist = segp.querySelector("#p3-seglist");
@@ -3365,6 +3408,26 @@ registerPage({
           const to = parseInt(target.dataset.g, 10);
           if (isFinite(to) && to !== from) P3.moveGroup(from, to);
         }
+      });
+      /* 触屏：点行头选中，再点另一行＝换序（等价于鼠标按住 ≡ 拖动） */
+      matrixHost.addEventListener("click", ev => {
+        if (!isTouchDevice()) return;
+        const th = ev.target.closest("th[data-g]");
+        if (!th) return;
+        const ri = parseInt(th.dataset.g, 10);
+        if (!isFinite(ri)) return;
+        const cur = (typeof P3._pickRow === "number") ? P3._pickRow : null;
+        matrixHost.querySelectorAll("th.p3-row-pick").forEach(x => x.classList.remove("p3-row-pick"));
+        if (cur === ri){ P3._pickRow = null; return; }
+        if (cur !== null){
+          P3._pickRow = null;
+          P3.moveGroup(cur, ri);
+          toast("已把第 " + (cur + 1) + " 行移到第 " + (ri + 1) + " 行位置（列随行同步）");
+          return;
+        }
+        P3._pickRow = ri;
+        th.classList.add("p3-row-pick");
+        toast("已选行头「" + (th.textContent || "").replace(/≡/g, "").trim() + "」：再点另一行＝交换顺序");
       });
     }
 

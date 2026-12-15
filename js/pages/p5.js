@@ -752,7 +752,7 @@ const P5 = {
     if (this.state.sub === "yin"){
       const f = this.yinFields();
       const cols = ["音韻地位"].concat(this.YIN_ERAS, ["释义"]).filter(k => f[k]);
-      let html = "<table><thead><tr><th>字</th>" +
+      let html = "<div class=\"tbl-wrap\"><table><thead><tr><th>字</th>" +
         cols.map(k => "<th>" + esc(k) + "</th>").join("") + "</tr></thead><tbody>";
       r.chars.forEach(c => {
         if (!c.hits.length){
@@ -771,10 +771,10 @@ const P5 = {
         });
         html += this.ctrlRow(c, cols.length + 1);
       });
-      return html + "</tbody></table>";
+      return html + "</tbody></table></div>";
     }
     const cols = this.selectedCols();
-    let html = "<table><thead><tr><th>字</th>" +
+    let html = "<div class=\"tbl-wrap\"><table><thead><tr><th>字</th>" +
       cols.map(c => "<th>" + esc(this.colLabel(c)) + "</th>").join("") + "</tr></thead><tbody>";
     r.chars.forEach(c => {
       if (!c.hits.length){
@@ -801,7 +801,7 @@ const P5 = {
       });
       html += this.ctrlRow(c, cols.length + 1);
     });
-    return html + "</tbody></table>";
+    return html + "</tbody></table></div>";
   },
 
   renderFilter(){
@@ -820,7 +820,7 @@ const P5 = {
         }).join("") + "</div>";
     }
     const cols = this.selectedCols().concat(this.YIN_ERAS.filter(k => this.fltYinFields()[k]));
-    let html = "<table><thead><tr><th>查得字</th>" +
+    let html = "<div class=\"tbl-wrap\"><table><thead><tr><th>查得字</th>" +
       cols.map(c => "<th>" + esc(this.colLabel(c)) + "</th>").join("") + "</tr></thead><tbody>";
     this.state.hits.forEach(o => {
       html += "<tr><td>" + esc(o["查得字"]) + "</td>" +
@@ -829,7 +829,7 @@ const P5 = {
           return "<td" + (k === "释义" ? ' class="p5-gloss"' : (this.YIN_ERAS.indexOf(k) >= 0 ? ' class="yin"' : "")) + ">" + esc(v) + "</td>";
         }).join("") + "</tr>";
     });
-    return html + "</tbody></table>";
+    return html + "</tbody></table></div>";
   },
 
   renderBatch(){
@@ -900,7 +900,7 @@ const P5 = {
         '<label><input type="radio" name="p5-sub" value="deng"' + (this.state.sub === "deng" ? " checked" : "") + "> 列地位</label>" +
         '<label><input type="radio" name="p5-sub" value="yin"' + (this.state.sub === "yin" ? " checked" : "") + "> 列拟音</label>" +
         "</div>" +
-        '<div class="fmt-box"><input id="p5-q" type="text" style="width:100%;padding:8px;' +
+        '<div class="fmt-box"><input id="p5-q" type="text" enterkeyhint="search" style="width:100%;padding:8px;' +
         'border:1px solid var(--line);border-radius:8px;font-size:17px" ' +
         'placeholder="默认字：人（留空即查此字；最多 100 个字）" value="' + esc(this.state.query) + '"></div>' +
         (this.state.sub === "deng" ? this.fieldsHtml() : this.fieldsHtmlYin()) +

@@ -208,9 +208,22 @@ async function showGlossPopup(ch, ev, fanqie){
   }), 0);
 }
 
+/* 触屏判定：平板「桌面模式」也报 maxTouchPoints，故不依赖 ontouchstart */
+function isTouchDevice(){
+  return (typeof matchMedia === "function" && matchMedia("(hover:none)").matches) ||
+         (navigator.maxTouchPoints || 0) > 0;
+}
+
+/* 点选态（手机端拖放的替代交互）清空 */
+function clearPickClasses(root){
+  (root || document).querySelectorAll(".chip-pick,.gbox-pick").forEach(x => {
+    x.classList.remove("chip-pick"); x.classList.remove("gbox-pick");
+  });
+}
+
 /* 移动端：长按模拟右击（派发 contextmenu），对全局生效 */
 (function installLongPressContextMenu(){
-  if (!("ontouchstart" in window)) return;
+  if (!isTouchDevice()) return;
   const DUR = 550, MOVE = 12;
   let timer = null, sx = 0, sy = 0, target = null;
   const clear = () => { if (timer){ clearTimeout(timer); timer = null; } };
@@ -546,3 +559,86 @@ const YIN_ORD_BY_ERA_DEFAULT = {
     "ʌ","ɔ","a","ɛ","iŋ","yŋ","ɨŋ","iw","ɨw","im","ɨm","am","ɛm","uʔ","awʔ","iʔ","yʔ",
     "yjʔ","ɨʔ","ɨjʔ","ajʔ","ʌʔ","ɔʔ","aʔ","ɛʔ"],
 };
+
+/* ============================================================
+   触屏适配（手机端）
+   ============================================================ */
+
+/* 桌面文案在手机上说不通：右击→长按、滚轮缩放→双指缩放。
+   页面用 innerHTML 重绘，故用 MutationObserver 持续替换；
+   替换后文本不再含触发词，观察器不会自激循环。 */
+const TOUCH_WORD_MAP = [
+  ["把韵母拖进组", "点韵母再点组移入"], ["拖入上方分组框", "点选后移入上方分组"],
+  ["拖动韵母到分组框", "点韵母再点分组框"],
+  ["按住 ≡ 上下拖动调顺序", "点行头再点另一行调顺序"],
+  ["拖动行头「≡」上下交换", "点行头再点另一行交换"],
+  ["拖拽韵母入组", "点选韵母入组"], ["拖拽合并", "点选合并"],
+  ["拖拽分组", "点选分组"], ["拖拽面板", "分组面板"],
+  ["拖动组框", "点组框两下"], ["拖动行头", "点行头"],
+  ["拖进去", "点选移入"], ["拖进组", "点选移入"], ["拖入", "移入"],
+  ["滚轮缩放", "双指缩放"], ["右键", "长按"], ["右击", "长按"]];
+
+function touchWord(s){
+  for (const [a, b] of TOUCH_WORD_MAP){
+    if (s.indexOf(a) >= 0) s = s.split(a).join(b);
+  }
+  return s;
+}
+
+function applyTouchWording(root){
+  if (!root || root.nodeType !== 1) return;
+  /* title 提示在手机上靠点击读出，文案同样要换成触屏说法 */
+  const titled = root.matches && root.matches("[title]") ? [root] : [];
+  titled.push.apply(titled, root.querySelectorAll("[title]"));
+  for (const el of titled){
+    const t = el.getAttribute("title");
+    if (t){
+      const n = touchWord(t);
+      if (n !== t) el.setAttribute("title", n);
+    }
+  }
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = tw.nextNode())){
+    if (!n.nodeValue) continue;
+    const s = touchWord(n.nodeValue);
+    if (s !== n.nodeValue) n.nodeValue = s;
+  }
+}
+
+(function installTouchWording(){
+  if (!isTouchDevice()) return;
+  applyTouchWording(document.body);
+  if (typeof MutationObserver === "undefined") return;
+  new MutationObserver(muts => {
+    const roots = new Set();
+    for (const m of muts){
+      if (m.type === "childList"){
+        m.addedNodes.forEach(nd => {
+          const el = nd.nodeType === 1 ? nd : nd.parentElement;
+          if (el) roots.add(el);
+        });
+      } else if (m.type === "characterData"){
+        const t = m.target.nodeValue || "";
+        if (TOUCH_WORD_MAP.some(([a]) => t.indexOf(a) >= 0)) roots.add(m.target.parentElement);
+      }
+    }
+    roots.forEach(r => applyTouchWording(r));
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+})();
+
+/* 手机上没有悬停：点一下带 title 的元素，把提示内容显示出来 */
+(function installTouchTitleHints(){
+  if (!isTouchDevice()) return;
+  let last = "", lastT = 0;
+  document.addEventListener("click", ev => {
+    const el = ev.target && ev.target.closest ? ev.target.closest("[title]") : null;
+    if (!el) return;
+    const t = (el.getAttribute("title") || "").trim();
+    if (!t) return;
+    const now = Date.now();
+    if (t === last && now - lastT < 1200) return;
+    last = t; lastT = now;
+    toast(t);
+  }, { passive: true });
+})();
