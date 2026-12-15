@@ -4,11 +4,13 @@
     python tools/push_api.py [项目路径] [--align]
     python tools/push_api.py [项目路径] --list status|diff
 
-抄自三百首项目同名脚本（tjuchq/GF300 在用）。2026-12-15 移植时改三处：
+抄自三百首项目同名脚本（tjuchq/GF300 在用）。2026-12-15 移植到押韵项目时改四处：
   1. 仓库换成 tjuchq/Wrinh，根目录可用环境变量 YAYUN_ROOT 覆盖；
-  2. 走网络的 git 命令统一加 `-c credential.interactive=false`——这台机器上 GCM
-     一旦尝试交互就挂住（fetch 能卡三分钟），加了它直接吃凭据管理器里的 PAT；
-  3. 凭据仍优先 `git credential-manager get`（`git credential fill` 会挂）。
+  2. 走网络的 git 命令统一加 -c credential.interactive=false —— 这台机器上 GCM 一旦
+     尝试交互就挂住，加了它直接吃凭据管理器里那份 PAT；
+  3. 凭据仍优先 git credential-manager get（git credential fill 会挂）；
+  4. 对齐走 git fetch（同样要带 credential.interactive=false），线上内容一致时把本地
+     main 软重置到线上提交，之后 git push 又是快进。
 
 与旧版的区别（2026-11-15 重写）：
   1. 上传的是 **git 对象里的字节**（`git cat-file blob <sha>`），不是工作区文件。
@@ -186,8 +188,11 @@ def main():
     if new_tree["sha"] != local_tree:
         print("注意：远端生成的 tree 与本地不同（可能含子模块/特殊模式），内容按上传结果为准。")
 
-    commit = call_retry("POST", "/repos/%s/git/commits" % REPO, {
-        "message": msg, "tree": new_tree["sha"], "parents": [remote_head]})
+    body = {"message": msg, "tree": new_tree["sha"], "parents": [remote_head]}
+    who = local_identity()
+    if who:
+        body["author"] = who
+    commit = call_retry("POST", "/repos/%s/git/commits" % REPO, body)
     call_retry("PATCH", "/repos/%s/git/refs/heads/%s" % (REPO, BRANCH),
                {"sha": commit["sha"]})
     print("已推送 %s  「%s」" % (commit["sha"][:8], msg[:40]))
@@ -195,39 +200,54 @@ def main():
     return 0
 
 
-def align(remote_sha, local_tree):
-    """把本地 origin/BRANCH 对齐到线上。这台机器 git fetch 会挂住，所以先比 sha，
-    真要 fetch 就限时 20 秒，失败只当没对齐，不影响线上内容。"""
-    head = git("rev-parse", "HEAD")
-    if remote_sha == head:
-        return
+def fetch_remote():
+    """拉回线上引用。
+
+    必须带 -c credential.interactive=false：这台机器上 git 一旦让 GCM 走交互就会挂住
+    （2026-12-15 实测 fetch 无该参数 180 秒无输出，加了秒回）。
+    """
     try:
         r = subprocess.run(["git"] + NO_PROMPT + ["fetch", "origin", BRANCH],
-                           cwd=ROOT, capture_output=True, timeout=20)
+                           cwd=ROOT, capture_output=True, timeout=180)
     except subprocess.TimeoutExpired:
-        print("git fetch 超时（本机常见），本地 origin/%s 引用未更新；线上内容不受影响。" % BRANCH)
+        return False
+    return r.returncode == 0
+
+
+def local_identity():
+    def cfg(key):
+        r = subprocess.run(["git", "config", "--get", key], cwd=ROOT, capture_output=True)
+        return r.stdout.decode("utf-8", "replace").strip()
+    name, email = cfg("user.name"), cfg("user.email")
+    if not name or not email:
+        return None
+    date = git("log", "-1", "--pretty=%cI")
+    return {"name": name, "email": email, "date": date} if date else None
+
+
+def align(remote_sha, local_tree):
+    """把本地 main 与 origin-main 对齐到线上，文件内容一字不改。"""
+    if not fetch_remote():
+        print("origin/%s 引用未更新（fetch 失败），下次运行会自动重试。" % BRANCH)
         return
-    if r.returncode != 0:
-        print("本地 origin/%s 引用未更新（fetch 失败），下次运行会重试" % BRANCH)
+    if git("rev-parse", "HEAD") == remote_sha:
         return
-    now = git("rev-parse", "origin/%s" % BRANCH)
-    if git("rev-parse", "HEAD^{tree}") != git("rev-parse", "origin/%s^{tree}" % BRANCH):
+    if git("rev-parse", "HEAD^{tree}") != git("rev-parse", "%s^{tree}" % remote_sha):
         print("本地与线上内容仍有差异，未对齐历史。")
         return
-    if now == head:
-        return
     if ALIGN:
-        git("reset", "--soft", now)
-        print("本地历史已对齐到线上 %s（文件内容一字未改）" % now[:8])
+        git("reset", "--soft", remote_sha)
+        print("本地历史已对齐到线上 %s（文件内容一字未改）" % remote_sha[:8])
     else:
         print("本地与线上内容一致（提交历史不同，加 --align 可对齐）")
 
+
 def show_list(kind):
     """给 BAT 用：打印 git 的改动清单（git 吐 UTF-8，这里按控制台编码输出）"""
-    if kind == 'diff':
-        out = git("diff", "--name-status", "origin/main", "HEAD")
-    else:
-        out = git("status", "--short")
+    args = ["git", "diff", "--name-status", "origin/" + BRANCH, "HEAD"]
+    if kind != 'diff':
+        args = ["git", "status", "--short"]
+    out = subprocess.run(args, cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace").rstrip()
     print(out if out.strip() else "（无）")
 
 
