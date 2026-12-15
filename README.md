@@ -24,6 +24,7 @@
 ├── index.html            骨架：页头（版本徽章读站点信息）/ 导航 / 启动页 / 容器
 ├── README.md             本文件（面向使用者，随功能实时更新）
 ├── server.py             可选：本地静态服务 + CSV 变化 SSE 推送
+├── 一键推送GitHub.bat      双击＝提交并推送到 GitHub（Pages 自动发布）
 ├── css\style.css         全站样式；页 3 表格/分组/菜单、页 6 时代按钮等
 ├── js\core\
 │   ├── utils.js          CSV 解析、页面注册、共享渲染、零依赖 .xlsx 生成
@@ -52,6 +53,7 @@
 │   ├── 转换示例_期望.txt   页1 转换示例期望输出
 │   └── 手动示例.txt         手动传统法 + 手动 msoeg 共用示例（6 组 / 22 个 M式地位）
 └── tools\
+    ├── push_api.py               API 兜底推送（BAT 自动调用，一般不手动跑）
     ├── build_data_bundle.py      重建 data-bundle.js
     ├── build_char_stats.py       从本地语料包重算生僻字表
     ├── fetch_cnkgraph.py         下载/续传 cnkgraph 语料包
@@ -71,6 +73,16 @@
 - **启动表数**：8 张（判定表、拟音表、音韵地位表、多音字表、异体字表、简繁词组、生僻字表、广韵释义表）；启动页会逐表显示行数。
 - **数据流**：改 CSV → 服务器发现 mtime → SSE 通知 → 页面重拉并局部重渲染；改 JS/CSS/HTML → 整页刷新。
 - **数据编码**：CSV 保存为「CSV UTF-8」；误存 GBK 时服务器会转码兜底，但不建议。
+
+## 部署上线
+
+GitHub 仓库 `tjuchq/Wrinh`，Pages 站点 https://tjuchq.github.io/Wrinh/ 。
+
+- **日常双击项目根目录的 `一键推送GitHub.bat`**：列出改动 → 按键确认 → `git add -A` + commit + push → 核对远端。
+- 带参数：`一键推送GitHub.bat --check` 只看状态不推送；`一键推送GitHub.bat "本次说明" --yes` 免按键直接推。
+- 这台机器上 git 只要让「凭据管理器」弹交互界面就会挂住，所以所有联网命令都带 `-c credential.interactive=false`，直接吃凭据管理器里那份 PAT；推送走的是 HTTPS，不需要 SSH 密钥。
+- `git push` 万一不通（历史分叉／代理抖动），BAT 会自动改用 `tools/push_api.py` 走 GitHub Git Data API 上传，并把本地历史对齐到线上（内容一致才对齐，文件一字不改）。
+- 推送后 Pages 约 60-90 秒生效；手机/电脑上看不到新变化就 Ctrl+Shift+R 强刷，或给网址加 `?v=数字` 绕缓存。
 
 ## 页 1 · 韵段提取与转换
 
