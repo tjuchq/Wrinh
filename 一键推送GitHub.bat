@@ -58,6 +58,12 @@ if not defined http_proxy if not defined https_proxy (
       echo GitHub 直连不通，改用系统代理 !PSRV! 重试 ...
       set "http_proxy=http://!PSRV!"
       set "https_proxy=http://!PSRV!"
+      git -c credential.interactive=false ls-remote origin refs/heads/%BRANCH% >nul 2>nul
+      if errorlevel 1 (
+        echo 代理 !PSRV! 也不通，改回直连（稍后走 API 兜底）...
+        set "http_proxy="
+        set "https_proxy="
+      )
     ) else (
       echo [WARN] GitHub 直连不通，系统里也没有登记代理——若平时用 Clash 等代理，请先启动再运行本程序。
     )
