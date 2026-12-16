@@ -624,12 +624,6 @@ const P3 = {
       if (!(p2 in m)) m[p2] = "";
       if (o["呼"]) m[p2] = o["呼"];
     });
-    const yt = DataHub.get("中古拟音表.csv");
-    ((yt && yt.objects) || []).forEach(o => {
-      const p2 = o["音韻地位"]; if (!p2 || m[p2]) return;
-      const md = String(o["切韵介音"] || "") + String(o["北宋介音"] || "");
-      m[p2] = /[wɥ]/.test(md) ? "合" : "開";
-    });
     this._huByPos = m;
     return m;
   },

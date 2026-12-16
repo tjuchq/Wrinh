@@ -787,7 +787,7 @@ P3._huByPos = null;
 P3.segs = [{ title: "t", items: [
   { ch: "干", ym: "寒", pos: "見開一寒平" },
   { ch: "官", ym: "寒", pos: "見合一寒平" },
-  { ch: "麻", ym: "麻二", pos: "明二麻平" },
+  { ch: "家", ym: "麻二", pos: "見開二麻平" },
   { ch: "華", ym: "麻二", pos: "匣合二麻平" }
 ] }];
 P3.fhk = true;
