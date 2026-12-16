@@ -21,7 +21,11 @@ if errorlevel 1 (
   if exist "C:/Program Files/Git/cmd/git.exe" set "GITDIR=C:/Program Files\Git\cmd"
   if not defined GITDIR if exist "C:/Program Files (x86)/Git/cmd/git.exe" set "GITDIR=C:/Program Files (x86)\Git\cmd"
   if not defined GITDIR if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "GITDIR=%LOCALAPPDATA%\Programs\Git\cmd"
+  if not defined GITDIR if exist "%LOCALAPPDATA%\Programs\Git\bin\git.exe" set "GITDIR=%LOCALAPPDATA%\Programs\Git\bin"
   if not defined GITDIR if exist "D:/workbuddy/resources/vendor/PortableGit/cmd/git.exe" set "GITDIR=D:/workbuddy/resources/vendor/PortableGit/cmd"
+  if not defined GITDIR if exist "D:/workbuddy/resources/vendor/PortableGit/mingw64/bin/git.exe" set "GITDIR=D:/workbuddy/resources/vendor/PortableGit/mingw64/bin"
+  if not defined GITDIR if exist "%USERPROFILE%\.qoder-cn\bin\git\cmd\git.exe" set "GITDIR=%USERPROFILE%\.qoder-cn\bin\git\cmd"
+  if not defined GITDIR if exist "%USERPROFILE%\.qoder-cn\bin\git\mingw64\bin\git.exe" set "GITDIR=%USERPROFILE%\.qoder-cn\bin\git\mingw64\bin"
   if not defined GITDIR (
     echo [FAIL] 找不到 git.exe，请先装 Git for Windows 或把 git 加进 PATH。
     goto fail
@@ -44,6 +48,21 @@ if errorlevel 1 (
   goto fail
 )
 for /f %%i in ('git rev-parse --abbrev-ref HEAD') do set "BRANCH=%%i"
+rem ---------- 1b. 网络：先直连，通不了再试系统里登记的代理（如 Clash 127.0.0.1:7897） ----------
+if not defined http_proxy if not defined https_proxy (
+  git -c credential.interactive=false ls-remote origin refs/heads/%BRANCH% >nul 2>nul
+  if errorlevel 1 (
+    set "PSRV="
+    for /f "tokens=2,*" %%a in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer 2^>nul ^| findstr /i ProxyServer') do set "PSRV=%%b"
+    if defined PSRV (
+      echo GitHub 直连不通，改用系统代理 !PSRV! 重试 ...
+      set "http_proxy=http://!PSRV!"
+      set "https_proxy=http://!PSRV!"
+    ) else (
+      echo [WARN] GitHub 直连不通，系统里也没有登记代理——若平时用 Clash 等代理，请先启动再运行本程序。
+    )
+  )
+)
 
 rem ---------- 2. 看状态 ----------
 rem 必须带 credential.interactive=false：这台机器上 git 一旦让凭据管理器走交互界面就会挂住
