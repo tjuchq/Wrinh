@@ -50,6 +50,7 @@ const P3 = {
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
   ymMode: "cq",          // 韵部分组口径：cq=切韵韵母组（默认）| yin=按拟音
   yinEra: "切韵",        // 按拟音口径的拟音时代：切韵|盛唐|韵图|北宋|金蒙
+  xifen: false,          // 韵母细分：最小标签按「介音+韵母」拆（C̙aˤn 这种，2026-12-16）
   gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
   src: "",               // 数据来源：p1 | text | manual
   segs: [],              // [{title, items:[{ch, ym}]}]
@@ -287,7 +288,7 @@ const P3 = {
 
   sheOfYm(ym){
     if (!this.unitOrder.length) this.buildUnitIndex();
-    const info = this.unitInfo[ym] || this.ymInfo[ym];
+    const info = this.unitInfo[this.symUnit(ym)] || this.ymInfo[ym];
     return info ? info.she : "";
   },
 
@@ -346,6 +347,7 @@ const P3 = {
     const em = new Map();
     yt.objects.forEach(o => em.set(o["字"] + "|" + o["音韻地位"], o));
     const byPos = {}, byMark = {}, byChar = {}, sheCnt = {}, stByMark = {}, stFirst = {};
+    const byPosC = {}, byMarkC = {}, byCharC = {}, mdPos = {}, mdByCombo = {}, cUnit = {}, unitCombos = {};
     const jd = DataHub.get("中古韵字判定表.csv");
     ((jd && jd.objects) || []).forEach(o => {
       const ch = o["字"]; if (!ch) return;
@@ -366,6 +368,18 @@ const P3 = {
       }
       if (!(ch in stFirst)) stFirst[ch] = st;
       if (!(ch in byChar)) byChar[ch] = v;
+      /* 韵母细分：介音 + 韵母 → 组合标签（C̙Vˤ＋an → C̙aˤn） */
+      const md = y ? String(y[era + "介音"] || "").trim() : "";
+      const cmb = yinComboLabel(md, v);
+      if (!(kp in byPosC)) byPosC[kp] = cmb;
+      if (!(kp in mdPos)) mdPos[kp] = md;
+      if (cmb && !(cmb in cUnit)){
+        cUnit[cmb] = v;
+        mdByCombo[cmb] = md;
+        (unitCombos[v] = unitCombos[v] || []).push(cmb);
+      }
+      if (mk && !(ch + "·" + mk in byMarkC)) byMarkC[ch + "·" + mk] = cmb;
+      if (!(ch in byCharC)) byCharC[ch] = cmb;
       const she = (o["攝"] || "").trim();
       if (she){
         const c = sheCnt[v] = sheCnt[v] || {};
@@ -379,7 +393,8 @@ const P3 = {
         (c[b] - c[a]) || (p3idx(P3_SHE_ORDER, a) - p3idx(P3_SHE_ORDER, b)))[0];
       if (best) byShe[v] = best;
     });
-    this._yinIdx = { era, byPos, byMark, byChar, byShe, rows: em, stByMark, stFirst };
+    this._yinIdx = { era, byPos, byMark, byChar, byShe, rows: em, stByMark, stFirst,
+                    byPosC, byMarkC, byCharC, mdPos, mdByCombo, cUnit, unitCombos };
     return this._yinIdx;
   },
   /* 拟音韵母按切韵韵序比较（找不到映射的排最后） */
@@ -467,6 +482,8 @@ const P3 = {
   /* 拟音韵母排序：本时代有固定序列用序列；否则按北宋模板近似，再退回切韵韵序 */
   yinOrdCmp(a, b){
     const era = this.yinEra || "切韵";
+    const sa = a, sb = b;
+    a = this.symUnit(a); b = this.symUnit(b);
     const list = (this.YIN_ORD_BY_ERA || {})[era] || [];
     const ia = list.indexOf(a), ib = list.indexOf(b);
     if (ia >= 0 || ib >= 0){
@@ -491,7 +508,12 @@ const P3 = {
     }
     const m = this.yinOrdKeyMap(era) || {};
     const A = m[a] || { y: 999, d: 9 }, B = m[b] || { y: 999, d: 9 };
-    return (A.y - B.y) || (A.d - B.d) || (a < b ? -1 : a > b ? 1 : 0);
+    const d0 = (A.y - B.y) || (A.d - B.d);
+    if (d0) return d0;
+    if (a !== b) return a < b ? -1 : 1;
+    const idx = this.buildYinIndex();
+    const ma = (idx && idx.mdByCombo[sa]) || "", mb = (idx && idx.mdByCombo[sb]) || "";
+    return this.medialRank(ma) - this.medialRank(mb) || (sa < sb ? -1 : sa > sb ? 1 : 0);
   },
   /* 双读变体选择表：页2/页3 共用，独立于页1（页1 只管音韻地位）；键=字|音韻地位|时代 */
   pickStore(){
@@ -565,26 +587,58 @@ const P3 = {
       const pick = this.pickStore()[ch + "|" + st + "|" + era];
       if (pick != null){
         const pv = this.yinPickValue(ch, st, pick);
-        if (pv) return pv;
+        if (pv) return this.xifen ? yinComboLabel(idx.mdPos[ch + "|" + st] || "", pv) : pv;
       }
     }
     if (it.pos){
-      const v = idx.byPos[ch + "|" + it.pos];
-      if (v) return v;
+      const kp = ch + "|" + it.pos;
+      const v = idx.byPos[kp];
+      if (v) return this.xifen ? (idx.byPosC[kp] || v) : v;
     }
     let mark = it.mark || "";
     if (!mark && it.pos) mark = this.sToMark(it.pos);
     if (mark){
       const v = idx.byMark[ch + "·" + mark];
-      if (v) return v;
+      if (v) return this.xifen ? (idx.byMarkC[ch + "·" + mark] || v) : v;
     }
-    return (ch && idx.byChar[ch]) || "";
+    const v = (ch && idx.byChar[ch]) || "";
+    return v ? (this.xifen ? (idx.byCharC[ch] || v) : v) : "";
   },
   unitOf(it){
     if (!it) return "";
     if (this.ymMode !== "yin") return it.ym || "";
     const v = this.yinUnitOf(it);
     return v || it.ym || "";
+  },
+  /* 细分符号（组合标签）→ 韵母；未细分或未收录时原样返回 */
+  symUnit(sym){
+    if (!this.xifen || this.ymMode !== "yin" || !sym) return sym;
+    const idx = this.buildYinIndex();
+    return (idx && idx.cUnit[sym]) || sym;
+  },
+  /* 介音排序（同韵母内） */
+  medialRank(md){
+    const order = ["CV", "CɹV", "CjV", "CʲV", "CˠV", "CwV", "CəV", "CɹwV", "CʲwV", "CˠwV",
+                   "CɥV", "CwVˤ", "CəVˤ", "CəwVˤ", "CVˤ"];
+    const i = order.indexOf(md);
+    return i < 0 ? 99 : i;
+  },
+  /* 一键分组的 items 展开：细分时把韵母展开成它在用的组合标签 */
+  expandYinItems(items){
+    if (!this.xifen || this.ymMode !== "yin") return items.slice();
+    const idx = this.buildYinIndex();
+    if (!idx) return items.slice();
+    const used = this.usedYms();
+    const out = [];
+    items.forEach(u => {
+      const u0 = this.symUnit(u);
+      const cs = (idx.unitCombos[u0] || []).filter(c => used.has(c));
+      if (cs.length){
+        out.push.apply(out, cs.sort((x, y) =>
+          this.medialRank(idx.mdByCombo[x] || "") - this.medialRank(idx.mdByCombo[y] || "")));
+      } else out.push(u);
+    });
+    return out;
   },
   /* 拟音/拉丁系取值用与页5一致的衬线 IPA 字体（.yin）；中文韵目/摄名不加 */
   ipaCls(s){
@@ -631,6 +685,21 @@ const P3 = {
     toast(mode === "yin"
       ? "韵部分组口径：按拟音（" + (this.yinEra || "切韵") + "）——下方韵母池已换成拟音韵母"
       : "韵部分组口径：按切韵韵母组");
+  },
+  setXifen(on){
+    on = !!on;
+    if (on === this.xifen) return;
+    this.xifen = on;
+    this.groups = [];
+    this.clearCharGroups();
+    this.stats = null;
+    this.syncPool();
+    this.renderPool();
+    this.renderSegs();
+    this.renderMatrix();
+    toast(on
+      ? "韵母细分：最小标签按「介音+韵母」拆开（" + (this.yinEra || "切韵") + "）——分组已重置"
+      : "韵母细分已关：恢复按韵母分组（分组已重置）");
   },
   setYinEra(era){
     if (!era || era === this.yinEra) return;
@@ -1241,7 +1310,8 @@ const P3 = {
     /* 双层：先按摄归类，点摄展开再点组（Windows 右键式） */
     const cats = [];
     this.groups.forEach(g => {
-      const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+      const u0g = g.items[0] ? this.symUnit(g.items[0]) : "";
+      const info = (u0g && (this.unitInfo[u0g] || this.ymInfo[g.items[0]])) || {};
       const cname = this.ymMode === "yin" ? "韵部" : (info.she || "其他");
       let box = cats.find(x => x.name === cname);
       if (!box){ box = { name: cname, list: [] }; cats.push(box); }
@@ -1487,7 +1557,8 @@ const P3 = {
     if (g.name.indexOf("江宕") === 0) return p3idx(P3_SHE_ORDER, "江");
     if (g.name.indexOf("止蟹") === 0) return p3idx(P3_SHE_ORDER, "止");
     if (g.name.indexOf("梗曾") === 0) return p3idx(P3_SHE_ORDER, "梗");
-    const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+    const u0g = g.items[0] ? this.symUnit(g.items[0]) : "";
+    const info = (u0g && (this.unitInfo[u0g] || this.ymInfo[g.items[0]])) || {};
     return p3idx(P3_SHE_ORDER, info.she);
   },
   sortGroups(){
@@ -1510,7 +1581,8 @@ const P3 = {
       return;
     }
     const keyOf = (g) => {
-      const info = (g.items[0] && (this.unitInfo[g.items[0]] || this.ymInfo[g.items[0]])) || {};
+      const u0g = g.items[0] ? this.symUnit(g.items[0]) : "";
+      const info = (u0g && (this.unitInfo[u0g] || this.ymInfo[g.items[0]])) || {};
       const d = "一二三四".indexOf(info.deng);
       return [this.groupSheIdx(g), d < 0 ? 9 : d, p3idx(P3_YUN_ORDER, info.yun)];
     };
@@ -1603,6 +1675,21 @@ const P3 = {
     if (!this.unitOrder.length) this.buildUnitIndex();
     const used = this.usedYms();
     if (!used.size){ toast("还没有可分组的韵母：请先取数"); return; }
+    if (this.ymMode === "yin" && this.xifen){
+      /* 韵母细分：组名仍按韵母，组内是该韵母在用的组合标签 */
+      const idx = this.buildYinIndex();
+      const ord = (this.YIN_ORD_BY_ERA || {})[this.yinEra || "切韵"] || [];
+      const units = ord.concat(Object.keys((idx && idx.unitCombos) || {}))
+        .filter((u, i, arr) => arr.indexOf(u) === i)
+        .filter(u => ((idx && idx.unitCombos[u]) || []).some(c => used.has(c)));
+      this.clearCharGroups();
+      this.groups = units.map(u => ({ name: u, items: this.expandYinItems([u]) }));
+      this.sortGroups();
+      this.syncPool();
+      this.renderPool();
+      this.refreshAfterGroups();
+      return;
+    }
     this.clearCharGroups();
     this.groups = this.currentUnitOrder()
       .filter(y => used.has(y)).map(y => ({ name: y, items: [y] }));
@@ -1645,7 +1732,7 @@ const P3 = {
       ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
     const byKey = {};
     used.forEach(v => {
-      const she = idx.byShe[v];
+      const she = idx.byShe[this.symUnit(v)];
       if (!she) return;
       const key = (mergeMap && mergeMap[she]) || she;
       (byKey[key] = byKey[key] || []).push(v);
@@ -1653,7 +1740,7 @@ const P3 = {
     this.clearCharGroups();
     this.groups = Object.keys(byKey).map(k => ({
       name: k,
-      items: byKey[k].sort((a, b) => this.yinOrdCmp(a, b))
+      items: this.expandYinItems(byKey[k].sort((a, b) => this.yinOrdCmp(a, b)))
     }));
     this.sortGroups();
     this.syncPool();
@@ -3071,6 +3158,8 @@ registerPage({
       ["切韵", "盛唐", "韵图", "北宋", "金蒙"].map(e =>
         '<label><input type="radio" name="p3-yinera" value="' + e + '"' +
         ((P3.yinEra || "切韵") === e ? " checked" : "") + "> " + e + "</label>").join("") +
+      '<label style="margin-left:12px" title="最小标签按介音+韵母拆开（Ca、C̙aˤn 这种）">' +
+      '<input type="checkbox" id="p3-xifen"' + (P3.xifen ? " checked" : "") + "> 韵母细分</label>" +
       "</div>" +
       '<div class="ds-head" style="margin-top:12px">韵部分组 <span class="tag tag-plan">拖动韵母到分组框；拖动组框可调顺序；每组＝矩阵的一列</span></div>' +
       '<div class="btn-row">' +
@@ -3209,6 +3298,8 @@ registerPage({
         P3.setYinEra(ev.target.value);
         syncGmodeUI();
       }));
+    calc.querySelectorAll("#p3-xifen").forEach(cb =>
+      cb.addEventListener("change", ev => P3.setXifen(ev.target.checked)));
     calc.querySelector("#p3-zhuang").addEventListener("change", ev => {
       P3.zhuangToEr = ev.target.checked;
       P3.reunit();

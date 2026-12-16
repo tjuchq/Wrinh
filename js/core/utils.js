@@ -539,6 +539,19 @@ function renderDeps(page, el){
 /* 汉字判定（含扩展 B 及以后：𣅝、𤜼 等） */
 const CJK_ONE_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}]/u;
 
+/* 细分标签：介音串（CV/C̙V/CwVˤ…）＋韵母 → 标签。V 换成韵母；末尾 ˤ 落在韵腹（韵母第一个元音）后面，如 C̙Vˤ＋an → C̙aˤn，韵母本身带 ˤ 则不重复加。 */
+function yinComboLabel(medial, unit){
+  const m = String(medial || "CV").trim();
+  const u = String(unit || "");
+  if (!u) return m;
+  if (!/ˤ$/.test(m) || m.indexOf("V") < 0) return m.replace(/V/g, u);
+  const pre = m.slice(0, -1).replace(/V/g, "");
+  const k = u.search(/[aeiouɨɛɑʌɔyəæ]/);
+  const nu = (k >= 0 && u.charAt(k + 1) === "ˤ") ? u
+    : (k >= 0 ? u.slice(0, k + 1) + "ˤ" + u.slice(k + 1) : u + "ˤ");
+  return pre + nu;
+}
+
 const YIN_ORD_BY_ERA_DEFAULT = {
   "切韵": ["uŋ","oŋ","oˤŋ","e","i","ɨ","ɨj","ə","o","ej","ɑj","eˤ","eˤj","aˤj","əj",
     "in","ɨn","un","ən","ɑn","aˤn","eˤn","en","əw","aˤw","ew","ɑ","aˤ","a","ɑŋ","aˤŋ","aŋ",

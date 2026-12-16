@@ -738,6 +738,51 @@ check("选第二读：佳 = aˤ",
       P3.yinUnitOf({ ch: "佳", ym: "佳", mark: "佳平" }) === "aˤ",
       P3.yinUnitOf({ ch: "佳", ym: "佳", mark: "佳平" }));
 delete P3.pickStore()["佳|見開二佳平|盛唐"];
+/* ---------- 韵母细分（2026-12-16）：最小标签＝介音+韵母，ˤ 落韵腹后 ---------- */
+console.log("\n== 韵母细分（介音+韵母） ==");
+const yinComboLabel = vm.runInContext("yinComboLabel", sandbox);
+check("标签：C̙Vˤ＋an → C̙aˤn", yinComboLabel("C̙Vˤ", "an") === "C̙aˤn",
+      yinComboLabel("C̙Vˤ", "an"));
+check("标签：CɹwV＋an → Cɹwan", yinComboLabel("CɹwV", "an") === "Cɹwan",
+      yinComboLabel("CɹwV", "an"));
+P3.ymMode = "yin"; P3.yinEra = "北宋"; P3._yinIdx = null; P3.xifen = true;
+check("细分：家 北宋 → Ca", P3.unitOf({ ch: "家", pos: "見開二麻平" }) === "Ca",
+      P3.unitOf({ ch: "家", pos: "見開二麻平" }));
+check("细分：爹 北宋 → Cja（与三等同格）",
+      P3.unitOf({ ch: "爹", pos: "端開四麻平" }) === "Cja" &&
+      P3.unitOf({ ch: "伽", pos: "羣開三C歌平" }) === "Cja",
+      P3.unitOf({ ch: "爹", pos: "端開四麻平" }) + " / " + P3.unitOf({ ch: "伽", pos: "羣開三C歌平" }));
+check("细分排序：同韵母内 Ca 在 Cja 前", P3.yinOrdCmp("Ca", "Cja") < 0,
+      P3.yinOrdCmp("Ca", "Cja"));
+P3.yinEra = "切韵"; P3._yinIdx = null;
+check("细分：花 切韵 → C̙waˤ（ˤ 不重复）",
+      P3.unitOf({ ch: "花", pos: "曉合二麻平" }) === "C̙waˤ",
+      P3.unitOf({ ch: "花", pos: "曉合二麻平" }));
+check("细分：干 切韵 → C̙ɑn",
+      P3.unitOf({ ch: "干", pos: "見開一寒平" }) === "C̙ɑn",
+      P3.unitOf({ ch: "干", pos: "見開一寒平" }));
+check("细分：東 切韵 → C̙uŋ（原韵段数据）",
+      P3.unitOf(P3.segs[0].items[0]) === "C̙uŋ",
+      P3.unitOf(P3.segs[0].items[0]));
+P3.presetYunGroups();
+check("细分一键按韵母：组名仍 uŋ/uk、组内为组合标签",
+      P3.groups.map(g => g.name).sort().join("|") === "uk|uŋ" &&
+      P3.groups.map(g => g.items.join(",")).sort().join("|") === "C̙uk|C̙uŋ",
+      P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
+P3.presetYinSheGroups(false);
+check("细分一键按摄：通 组内为组合标签",
+      P3.groups.length === 1 && P3.groups[0].name === "通" &&
+      P3.groups[0].items.slice().sort().join("|") === "C̙uk|C̙uŋ",
+      P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
+P3.setYmMode("cq");
+check("细分后切回 cq：单位恢复切韵韵母", P3.unitOf(P3.segs[0].items[0]) === "東一",
+      P3.unitOf(P3.segs[0].items[0]));
+P3.ymMode = "yin"; P3.yinEra = "切韵"; P3._yinIdx = null;
+P3.xifen = false;
+check("关细分：回到韵母 uŋ", P3.unitOf(P3.segs[0].items[0]) === "uŋ",
+      P3.unitOf(P3.segs[0].items[0]));
+/* 还原原测试流：此段之后保持 cq + 盛唐（两读变体测试用的状态） */
+P3.ymMode = "cq"; P3.yinEra = "盛唐"; P3._yinIdx = null;
 check("清掉选择恢复前者：佳 = aˤj",
       P3.yinUnitOf({ ch: "佳", ym: "佳", mark: "佳平" }) === "aˤj");
 /* ---------- 相对字频：字次 ÷ 组内字诗文库字频和，最大值归一 100 ---------- */
@@ -792,7 +837,7 @@ P3.segs = [{ title: "t", items: [
   { ch: "喀", ym: "庚二", mark: "庚二入", pos: "溪開二庚入" }
 ] }];
 const kd1 = P3.mKeyData();
-const splitLabels = kd1.labels.filter(l => l.indexOf("梗庚") === 0);
+const splitLabels = kd1.labels.filter(l => l.indexOf("梗陌") === 0);
 check("同一 M地位分到两组 → 自动裂成两个标签",
       splitLabels.length === 2, kd1.labels.join(" / "));
 P3.stats = null; P3.computeMsoeg();
@@ -856,7 +901,7 @@ check("数据：微 韵母=ɨj（w 在介音）",
 })();
 /* 还原 */
 P3.charGrp = {}; P3.segs = []; P3.groups = []; P3.stats = null;
-P3.ymMode = "cq"; P3.yinEra = "切韵"; P3._yinIdx = null; P3._stash = {};
+P3.ymMode = "cq"; P3.yinEra = "切韵"; P3._yinIdx = null; P3._stash = {}; P3.xifen = false;
 
 console.log("\n" + (fail ? "✗ 失败 " + fail + " 项" : "✓ 全部通过"));
 process.exit(fail ? 1 : 0);
