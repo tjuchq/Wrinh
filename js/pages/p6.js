@@ -2,13 +2,14 @@
 /* ================================================================
  * js/pages/p6.js —— 页6 · 押韵助手（v14）
  *
- * 定位：拟音五套已录入；邻韵组已接北宋/韵图/金蒙，切韵/盛唐待定。
+ * 定位：拟音五套已录入；邻韵组五时代齐备（切韵 55/盛唐 25/韵图 23/北宋 21/金蒙 18 组）。
  *
  * 输入：一个韵脚字（只允许一个字；多输时取第一个）。
  * 时代：切韵 / 盛唐 / 韵图 / 北宋 / 金蒙 / 中原 / 上古 / 战汉 / 东汉 /
  *       魏晋 / 东晋 / 明清（拟音未录入，时代目前只作标记）。
  * 三档：
- *   同韵（严格）：与韵脚在所选拟音时代的韵母（去声调）相同；
+ *   同韵（严格）：与韵脚在所选拟音时代的韵母（去声调）相同；盛唐 a/aˤ、aŋ/aˤŋ、aˤk/ak
+ *     与韵图 a/aˤ、ɛˤk/ɛk、ɛˤŋ/ɛŋ 算同一韵（2026-12-16 用户口径：同韵合并列出，不再当邻韵）；
  *   邻韵（时代默认）：切韵（55）/盛唐（25）/韵图（23）/北宋（21）/金蒙（18）组；
  *   自选习惯：从韵母清单里勾选若干韵母，列出这些韵母的全部字。
  * 结果可导出 TXT。本页只读数据，不写入任何数据文件。
@@ -101,6 +102,25 @@ const P6 = {
   UNIT_SPLIT: { "切韵": ["oŋ", "o", "əm", "ok", "əp", "ət"], "盛唐": ["ən", "ət"] },
   /* 条件拆分：同韵默认按串合并，勾选本组邻韵后收窄到本等（2026-12-15 用户口径 B） */
   COND_SPLIT: { "盛唐": ["ən", "ət"] },
+  /* 押韵同一韵（同韵合并）：组内韵母押韵上算同一韵——同韵合并列出，也不再当邻韵
+     （2026-12-16 用户口径：盛唐 a/aˤ、aŋ/aˤŋ、aˤk/ak；韵图 a/aˤ、ɛˤk/ɛk、ɛˤŋ/ɛŋ；
+     切韵、北宋不合并——ˤ 在那里区分重韵，只作邻韵） */
+  SAME_MERGE: { "盛唐": [["aˤ", "a"], ["aŋ", "aˤŋ"], ["aˤk", "ak"]],
+                "韵图": [["aˤ", "a"], ["ɛˤk", "ɛk"], ["ɛˤŋ", "ɛŋ"]] },
+  /* 与给定韵母（可多个）押韵同韵的其它韵母（不含自身，按表内顺序） */
+  mergePartners(yms, era){
+    const t = this.SAME_MERGE[era || this.state.era];
+    if (!t) return [];
+    const base = (Array.isArray(yms) ? yms : [yms]).map(y => this.baseYmOf(y)).filter(Boolean);
+    const out = [];
+    base.forEach(b => {
+      const g = t.find(x => x.indexOf(b) >= 0);
+      (g || []).forEach(v => {
+        if (base.indexOf(v) < 0 && out.indexOf(v) < 0) out.push(v);
+      });
+    });
+    return out;
+  },
   unitOfYm(ym, o, era){
     if (!ym) return ym;
     const sp = this.UNIT_SPLIT[era || this.state.era];
@@ -627,6 +647,8 @@ const P6 = {
     const baseYm = baseYms[0] || "";
     const baseTone = base ? (base["聲"] || "") : "";
     const isZhuiBase = !!base && eraNow === "切韵" && this.isZhui(base);
+    /* 同韵合并伙伴（盛唐 aˤ↔a、aŋ↔aˤŋ）：并入同韵，不再算邻韵 */
+    const mergedYms = this.mergePartners(baseYms.length ? baseYms : baseYm, eraNow);
     if (this.state.rows && (this.state.rows.ch !== ch || this.state.rows.baseYm !== baseYm))
       this.state.useWei = false;
     /* 邻韵（时代默认）：各基准韵值所属邻韵组的并集 */
@@ -669,10 +691,12 @@ const P6 = {
         else
           this.collectByYm(ym, o => this.toneOk(o["聲"], baseTone)).forEach(pushSame);
       });
+      mergedYms.forEach(ym =>
+        this.collectByYm(ym, o => this.toneOk(o["聲"], baseTone)).forEach(pushSame));
     }
     if (lg){
       lg.forEach(ym => {
-        if (baseYms.indexOf(ym) >= 0) return;
+        if (baseYms.indexOf(ym) >= 0 || mergedYms.indexOf(ym) >= 0) return;
         if (this.state.linSel[ym] !== true) return;
         (ym === "追" ? this.collectByZhui(o => this.toneOk(o["聲"], baseTone))
                      : this.collectByYm(ym, o => this.toneOk(o["聲"], baseTone)))
@@ -708,7 +732,7 @@ const P6 = {
       seen.add(k);
       return true;
     });
-    this.state.rows = { ch, srcCh, variants, readings, base, baseYm, baseYms, isZhuiBase,
+    this.state.rows = { ch, srcCh, variants, readings, base, baseYm, baseYms, isZhuiBase, mergedYms,
                         same, lin: linU, linGroup: lg, linHasRu, custom: customU };
   },
 
@@ -748,8 +772,13 @@ const P6 = {
     const customView = this.viewList(r.custom);
     const linView = this.viewList(r.lin || []);
     const L = [];
+    const ymTxtRaw = this.eraVal(r.ch, r.base, this.state.era || "切韵", "ym") || this.ymLabel(r.baseYm);
+    const ymTxt = (r.mergedYms && r.mergedYms.length)
+      ? ymTxtRaw.replace(/（[^）]*）/g, "").replace(/ *\/ */g, " / ") +
+        "（含" + r.mergedYms.join("、") + "）"
+      : ymTxtRaw;
     L.push("韵脚	" + r.ch + "	基准读音	" + (r.base ? this.markOf(r.base) : "") +
-      "	韵母	" + (this.eraVal(r.ch, r.base, this.state.era || "切韵", "ym") || this.ymLabel(r.baseYm)) +
+      "	韵母	" + ymTxt +
       "	时代	" + (this.state.era || "未录入"));
     L.push("");
     if (this.state.mixAll){
@@ -767,7 +796,8 @@ const P6 = {
     L.push("【邻韵（时代默认）】");
     const lg = this.linyunGroup(r.baseYm);
     if (lg){
-      L.push("邻韵组	" + lg.map(y => this.ymLabel(y)).join(" "));
+      const lgShow = lg.filter(y => (r.mergedYms || []).indexOf(this.baseYmOf(y)) < 0);
+      L.push("邻韵组	" + (lgShow.length ? lgShow.map(y => this.ymLabel(y)).join(" ") : "（已并入同韵）"));
       if (!linView.length) L.push("（无）");
       linView.forEach(x => L.push(x.ch + "	" + (x.mark || "") + "	" + (x.ym || "")));
     } else {
@@ -862,6 +892,10 @@ const P6 = {
           }).join("") + "</select>"
         : '<span class="p6-sum-yin yin">' + esc(this.eraVal(r.ch, r.base, eraNow, "yin") || "未录入") + "</span>";
       const ymShown = this.eraVal(r.ch, r.base, eraNow, "ym") || r.baseYm;
+      const ymText = (r.mergedYms && r.mergedYms.length)
+        ? ymShown.replace(/（[^）]*）/g, "").replace(/ *\/ */g, " / ") +
+          "（含" + r.mergedYms.join("、") + "）"
+        : ymShown;
       const sameSet = new Set(sameView.map(x => x.ch));
       const customExtra = customView.filter(x => !sameSet.has(x.ch)).length;
       const linExtra = linView.filter(x => !sameSet.has(x.ch)).length;
@@ -892,16 +926,22 @@ const P6 = {
             '<span class="mount-note" style="margin:0">勾选后同韵只留脂韵舌齿音合口；邻韵改为 ɨj 并默认勾选</span></div>'
           : "";
         const arrL = this.eraOrder(eraNow);
+        const linChoices = lgNow.filter(y =>
+          (r.baseYms || [r.baseYm]).indexOf(y) < 0 &&
+          (r.mergedYms || []).indexOf(this.baseYmOf(y)) < 0);
         linRows = ruToggle + weiToggle +
-          '<div class="opt-row" style="flex-wrap:wrap;gap:2px">' +
-          lgNow.slice().sort((a, b) => {
-            const ra = this.unitRank(a, arrL), rb = this.unitRank(b, arrL);
-            return ra[0] - rb[0] || ra[1] - rb[1] || a.localeCompare(b, "zh");
-          }).filter(y => (r.baseYms || [r.baseYm]).indexOf(y) < 0).map(y =>
-            '<label style="margin-right:8px"><input type="checkbox" data-p6-lin="' + esc(y) + '"' +
-            (this.state.linSel[y] === true ? " checked" : "") +
-            '> <span class="yin" style="font-size:20px">' + esc(this.ymLabel(y)) + "</span></label>").join("") +
-          "</div>" + linBtns;
+          (linChoices.length
+            ? '<div class="opt-row" style="flex-wrap:wrap;gap:2px">' +
+              linChoices.slice().sort((a, b) => {
+                const ra = this.unitRank(a, arrL), rb = this.unitRank(b, arrL);
+                return ra[0] - rb[0] || ra[1] - rb[1] || a.localeCompare(b, "zh");
+              }).map(y =>
+                '<label style="margin-right:8px"><input type="checkbox" data-p6-lin="' + esc(y) + '"' +
+                (this.state.linSel[y] === true ? " checked" : "") +
+                '> <span class="yin" style="font-size:20px">' + esc(this.ymLabel(y)) + "</span></label>").join("") +
+              "</div>"
+            : '<div class="mount-note" style="margin:0">本组其它韵母都已并入同韵，没有可勾的邻韵。</div>') +
+          linBtns;
       } else {
         linRows = '<div class="mount-note">「' + esc(this.state.era || "当前时代") +
           "」的默认邻韵表尚未设置——这是接口占位，设置后在此列出邻韵字。</div>" + linBtns;
@@ -914,7 +954,7 @@ const P6 = {
         '<div class="p6-summary">' +
         '<span class="p6-sum-char"><b>' + esc(r.ch) + "</b></span>" + varSel +
         '<label>拟音：' + yinCell + "</label>" +
-        '<span>韵母：<span class="yin">' + esc(ymShown || "—") + "</span></span>" +
+        '<span>韵母：<span class="yin">' + esc(ymText || "—") + "</span></span>" +
         '<span>同韵字数：' + sameView.length + "</span>" +
         '<span>邻韵增加：' + (lgNow ? linExtra : "—") + "</span>" +
         '<span>自选增加：' + customExtra + "</span>" +
@@ -1104,7 +1144,8 @@ registerPage({
   title: "押韵助手",
   tag: { text: "已开发", cls: "tag-ok" },
   desc: "1. 给出<b>一个韵脚字</b>（只允许一个字；内置简→繁），选择拟音时代，列出与它可押韵的字，分三档：" +
-    "① <b>同韵（严格）</b>：与韵脚在所拟音时代里韵母相同（不含声调，声调另由下方口径限制）；" +
+    "① <b>同韵（严格）</b>：与韵脚在所拟音时代里韵母相同（不含声调，声调另由下方口径限制；" +
+    "盛唐 a/aˤ、aŋ/aˤŋ、aˤk/ak，韵图 a/aˤ、ɛˤk/ɛk、ɛˤŋ/ɛŋ 算同一韵，合并列出、不再算邻韵）；" +
     "② <b>邻韵（时代默认）</b>：按邻韵组列出同组其他韵部的字（邻韵组可勾选，支持一键全选）；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，按当前声调口径列出这些韵母的字，只列与本韵同尾类（鼻尾/入声尾/无尾）的韵母。<br>" +
     "2. 声调可选：不同声调不相押（默认）/ 仅上去通押（北宋/金蒙） / 平上去通押（入声独立）。<br>" +

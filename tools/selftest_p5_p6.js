@@ -42,6 +42,7 @@ const sandbox = {
   },
   location: { hash: "", protocol: "http:", reload(){} },
   window: { addEventListener(){} },
+  navigator: { maxTouchPoints: 0 },   // utils.isTouchDevice 会读它
   fetch: async () => ({ ok: false, status: 0, text: async () => "" })
 };
 sandbox.globalThis = sandbox;
@@ -212,6 +213,88 @@ if (r6){
         "命中 " + csEn.length);
   P6.state.sel = {};
   P6.state.toneMode = "strict";
+  /* 盛唐同韵合并（2026-12-16 用户口径）：a/aˤ、aŋ/aˤŋ 算同一韵——同韵合并、邻韵不再列 */
+  P6.state.era = "盛唐";
+  P6.state.sel = {}; P6.state.linSel = {};
+  P6.state.query = "花"; P6.state.baseIdx = 0;
+  P6.run();
+  const rHua = P6.state.rows;
+  const huaSame = rHua.same.map(x => x.ch);
+  check("盛唐 花：同韵合并 a（aˤ↔a），含麻二茶与麻三車",
+        rHua.baseYm === "aˤ" && rHua.mergedYms.join(",") === "a" &&
+        huaSame.includes("茶") && huaSame.includes("車"),
+        "baseYm=" + rHua.baseYm + " 含=" + rHua.mergedYms.join(",") + " 同韵 " + rHua.same.length);
+  P6.state.linSel = { "a": true };
+  P6.run();
+  check("盛唐 花：勾选 a 不再进邻韵（已并入同韵）",
+        P6.state.rows.lin.length === 0, "邻韵 " + P6.state.rows.lin.length);
+  P6.state.linSel = {};
+  P6.state.query = "庚"; P6.state.baseIdx = 0;
+  P6.run();
+  const rGeng = P6.state.rows;
+  const gengSame = rGeng.same.map(x => x.ch);
+  check("盛唐 庚：同韵合并 aŋ（aˤŋ↔aŋ），含庚三京",
+        rGeng.baseYm === "aˤŋ" && rGeng.mergedYms.join(",") === "aŋ" &&
+        gengSame.includes("京"),
+        "baseYm=" + rGeng.baseYm + " 含=" + rGeng.mergedYms.join(",") + " 同韵 " + rGeng.same.length);
+  P6.state.linSel = { "aŋ": true };
+  P6.run();
+  check("盛唐 庚：勾选 aŋ 不再进邻韵",
+        P6.state.rows.lin.length === 0, "邻韵 " + P6.state.rows.lin.length);
+  P6.state.linSel = { "eŋ": true };
+  P6.run();
+  check("盛唐 庚：邻韵 eŋ 仍正常列出",
+        P6.state.rows.lin.length > 0, "邻韵 " + P6.state.rows.lin.length);
+  P6.state.linSel = {};
+  /* 盛唐 aˤk/ak、韵图三对（用户 2026-12-16 决定）；切韵/北宋不并 */
+  P6.state.query = "陌"; P6.state.baseIdx = 0;
+  P6.run();
+  const mSt = P6.state.rows;
+  check("盛唐 陌：同韵合并 ak（aˤk↔ak），含劇",
+        mSt.baseYm === "aˤk" && mSt.mergedYms.join(",") === "ak" &&
+        mSt.same.map(x => x.ch).includes("劇"),
+        "baseYm=" + mSt.baseYm + " 含=" + mSt.mergedYms.join(","));
+  P6.state.era = "韵图";
+  P6.state.query = "花"; P6.state.baseIdx = 0;
+  P6.run();
+  const huaT = P6.state.rows;
+  check("韵图 花：同韵合并 a（aˤ↔a），含麻三車",
+        huaT.baseYm === "aˤ" && huaT.mergedYms.join(",") === "a" &&
+        huaT.same.map(x => x.ch).includes("車"),
+        "baseYm=" + huaT.baseYm + " 含=" + huaT.mergedYms.join(","));
+  P6.state.query = "庚"; P6.state.baseIdx = 0;
+  P6.run();
+  const gengT = P6.state.rows;
+  check("韵图 庚：同韵合并 ɛŋ（ɛˤŋ↔ɛŋ），含京",
+        gengT.baseYm === "ɛˤŋ" && gengT.mergedYms.join(",") === "ɛŋ" &&
+        gengT.same.map(x => x.ch).includes("京"),
+        "baseYm=" + gengT.baseYm + " 含=" + gengT.mergedYms.join(","));
+  P6.state.query = "陌"; P6.state.baseIdx = 0;
+  P6.run();
+  const moT = P6.state.rows;
+  check("韵图 陌：同韵合并 ɛk（ɛˤk↔ɛk），含劇",
+        moT.baseYm === "ɛˤk" && moT.mergedYms.join(",") === "ɛk" &&
+        moT.same.map(x => x.ch).includes("劇"),
+        "baseYm=" + moT.baseYm + " 含=" + moT.mergedYms.join(","));
+  P6.state.era = "北宋";
+  P6.state.query = "庚"; P6.state.baseIdx = 0;
+  P6.run();
+  const gengB = P6.state.rows;
+  check("北宋不合并：庚(iˤŋ) 同韵不含京(iŋ)",
+        gengB.mergedYms.length === 0 && !gengB.same.map(x => x.ch).includes("京"),
+        "baseYm=" + gengB.baseYm + " 含=" + gengB.mergedYms.join(","));
+  P6.state.era = "切韵";
+  P6.state.query = "花"; P6.state.baseIdx = 0;
+  P6.run();
+  const huaQ = P6.state.rows;
+  check("切韵不合并：花(aˤ) 同韵不含車(a)",
+        huaQ.mergedYms.length === 0 && !huaQ.same.map(x => x.ch).includes("車"),
+        "baseYm=" + huaQ.baseYm);
+  P6.state.linSel = { "a": true };
+  P6.run();
+  check("切韵不合并：a 仍作邻韵列字",
+        P6.state.rows.lin.length > 0, "邻韵 " + P6.state.rows.lin.length);
+  P6.state.linSel = {};
 }
 
 console.log("\n== 粘贴取韵脚 ==");

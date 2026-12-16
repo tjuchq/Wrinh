@@ -10,6 +10,7 @@ const sandbox = {
   document: { getElementById(){ return null; }, createElement(){ return {}; }, addEventListener(){} },
   location: { hash: "", protocol: "http:", reload(){} },
   window: { addEventListener(){} },
+  navigator: { maxTouchPoints: 0 },   // utils.isTouchDevice 会读它
   fetch: async () => ({ ok: false, status: 0, text: async () => "" })
 };
 sandbox.globalThis = sandbox;
