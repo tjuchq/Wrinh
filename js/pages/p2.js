@@ -36,6 +36,7 @@ const P2Graph = {
   manual: false,                   // 用户手动选过来源后，数据热更新不再自动覆盖
   colorMode: "none",               // none=不着色(默认) | cluster=按聚类 | yunmugroup=按切韵韵母 | yin=按拟音
   yinEra: "切韵",                  // 按拟音着色：切韵|盛唐|韵图|北宋|金蒙
+  xifen: false,                    // 韵母细分：最小标签按「介音+韵母」拆（2026-12-16）
   mergeSame: false,                // 同字异音合并为同一字（默认分字）
   k: 5,                            // 聚类数（着色/导出分组用，球形 k-means）
   linkMode: "seq",                 // seq=顺次连接（默认） | pair=两两连接
@@ -764,7 +765,7 @@ const P2Graph = {
   /* 节点的切韵韵目：节点自带（页1读音/粘贴标识解析所得）优先，
      回退判定表映射（分字用 字·判定值，合并用 字首韵） */
   yunmuOf(n){
-    if (this.colorMode === "yin") return this.yinYmOf(n);
+    if (this.colorMode === "yin") return this.yinSymOf(n);
     return (this.manualYm && this.manualYm[n.key]) || n.ym ||
       (this.yunmu1 ? this.yunmu1[n.ch] : "") ||
       (!this.mergeSame && this.yunmu2 ? this.yunmu2[n.key] : "") || "";
@@ -778,6 +779,7 @@ const P2Graph = {
     ((yt && yt.objects) || []).forEach(o => em.set(o["字"] + "|" + o["音韻地位"], o));
     const jd = DataHub.get("中古韵字判定表.csv");
     const m1 = {}, m2 = {}, m3 = {}, stByMark = {}, stFirst = {};
+    const c1 = {}, c2 = {}, c3 = {}, mdPos = {}, mdByCombo = {}, cUnit = {}, unitCombos = {};
     ((jd && jd.objects) || []).forEach(o => {
       const ch = o["字"]; if (!ch) return;
       const y = em.get(ch + "|" + o["音韻地位"]);
@@ -798,8 +800,21 @@ const P2Graph = {
         if (!(k3 in stByMark)) stByMark[k3] = st;
       }
       if (!(ch in stFirst)) stFirst[ch] = st;
+      /* 韵母细分：介音+韵母 → 组合标签；同 key 只记第一条 */
+      const md = y ? String(y[era + "介音"] || "").trim() : "";
+      const cmb = yinComboLabel(md, v);
+      if (!(ch in c1)) c1[ch] = cmb;
+      if (!(k2 in c2)) c2[k2] = cmb;
+      if (mk && !((ch + "·" + mk) in c3)) c3[ch + "·" + mk] = cmb;
+      if (!(ch + "|" + st in mdPos)) mdPos[ch + "|" + st] = md;
+      if (cmb && !(cmb in cUnit)){
+        cUnit[cmb] = v;
+        mdByCombo[cmb] = md;
+        (unitCombos[v] = unitCombos[v] || []).push(cmb);
+      }
     });
     this.yinYm1 = m1; this.yinYm2 = m2; this.yinYm3 = m3; this.yinYmEra = era;
+    this.yinCombo = { c1, c2, c3, mdPos, mdByCombo, cUnit, unitCombos };
     this.yinEm = em; this.yinStByMark = stByMark; this.yinStFirst = stFirst;
   },
   /* 双读变体选择表：页2/页3 共用，独立于页1（页1 只管音韻地位）；键=字|音韻地位|时代 */
@@ -848,6 +863,22 @@ const P2Graph = {
     if (era === "切韵") v = v.replace(/[ʔh]$/, "");
     return v;
   },
+  /* 细分符号：节点在该时代的「介音+韵母」组合（未细分时同韵母） */
+  yinSymOf(n){
+    if (!this.xifen) return this.yinYmOf(n);
+    this.ensureYin();
+    const era = this.yinEra || "切韵";
+    const st = this.yinStatusOf(n);
+    const c = this.yinCombo || {};
+    if (st){
+      const pick = this.pickStore()[n.ch + "|" + st + "|" + era];
+      if (pick != null){
+        const pv = this.yinPickValue(n.ch, st, pick);
+        if (pv) return yinComboLabel((c.mdPos && c.mdPos[n.ch + "|" + st]) || "", pv);
+      }
+    }
+    return (c.c2 && (c.c2[n.key] || c.c3[n.key] || c.c1[n.ch])) || this.yinYmOf(n);
+  },
   yinYmOf(n){
     const era = this.yinEra || "切韵";
     if (this.yinYmEra !== era || !this.yinYm2) this.buildYinYm();
@@ -865,9 +896,37 @@ const P2Graph = {
   ipaCls(s){
     return /^[\u3400-\u9fff]/.test(s || "") ? "" : " yin";
   },
+  /* 细分符号（组合标签）→ 韵母；未细分或未收录时原样返回 */
+  symUnit(sym){
+    if (!this.xifen || !sym) return sym;
+    this.ensureYin();
+    return (this.yinCombo && this.yinCombo.cUnit[sym]) || sym;
+  },
+  /* 介音排序（同韵母内） */
+  medialRank(md){
+    const order = ["CV", "CɹV", "CjV", "CʲV", "CˠV", "CwV", "CəV", "CɹwV", "CʲwV", "CˠwV",
+                   "CɥV", "CwVˤ", "CəVˤ", "CəwVˤ", "CVˤ"];
+    const i = order.indexOf(md);
+    return i < 0 ? 99 : i;
+  },
   /* 拟音模式一键分组：当前图形涉及的每个拟音韵母各成一组（可再拖拽合并） */
   presetYinGroups(){
     if (!this.yinYm2) this.buildYinYm();
+    if (this.xifen){
+      /* 韵母细分：组名仍按韵母，组内是该韵母在用的组合标签 */
+      const used = new Set();
+      this.nodes.forEach(n => { const s2 = this.yinSymOf(n); if (s2) used.add(s2); });
+      this.ensureYin();
+      const uc = (this.yinCombo && this.yinCombo.unitCombos) || {};
+      const units = Object.keys(uc).filter(u => uc[u].some(c => used.has(c)));
+      units.sort((a, b) => this.yinOrdCmp(a, b));
+      const c = this.yinCombo || {};
+      this.yunmuGroups = units.map(u => ({ name: u,
+        items: uc[u].filter(x => used.has(x))
+          .sort((x, y) => this.medialRank((c.mdByCombo || {})[x] || "") -
+                          this.medialRank((c.mdByCombo || {})[y] || "")) }));
+      return;
+    }
     const set = new Set();
     this.nodes.forEach(n => {
       const y = this.yinYmOf(n);
@@ -875,6 +934,18 @@ const P2Graph = {
     });
     const items = [...set].sort((a, b) => this.yinOrdCmp(a, b));
     this.yunmuGroups = items.map(y => ({ name: y, items: [y] }));
+  },
+  /* 一键细分：每个「介音+韵母」组合各成一组 */
+  splitYinGroups(){
+    if (this.colorMode !== "yin" || !this.xifen){
+      toast("先在「按拟音」着色下勾「韵母细分」，再点一键细分");
+      return;
+    }
+    const used = new Set();
+    this.nodes.forEach(n => { const s2 = this.yinSymOf(n); if (s2) used.add(s2); });
+    if (!used.size){ toast("还没有可分的韵母：先取数"); return; }
+    this.yunmuGroups = [...used].sort((a, b) => this.yinOrdCmp(a, b))
+      .map(u => ({ name: u, items: [u] }));
   },
   /* 拟音韵母 → 摄（按判定表逐行归属计数取主摄；每时代缓存一次） */
   buildYinSheMap(){
@@ -994,6 +1065,8 @@ const P2Graph = {
   /* 拟音韵母排序：本时代有固定序列用序列；否则按北宋模板近似，再退回切韵韵序 */
   yinOrdCmp(a, b){
     const era = this.yinEra || "切韵";
+    const sa = a, sb = b;
+    if (this.xifen){ a = this.symUnit(a); b = this.symUnit(b); }
     const list = (this.YIN_ORD_BY_ERA || {})[era] || [];
     const ia = list.indexOf(a), ib = list.indexOf(b);
     if (ia >= 0 || ib >= 0){
@@ -1018,7 +1091,17 @@ const P2Graph = {
     }
     const m = this.yinOrdKeyMap(era) || {};
     const A = m[a] || { y: 999, d: 9 }, B = m[b] || { y: 999, d: 9 };
-    return (A.y - B.y) || (A.d - B.d) || (a < b ? -1 : a > b ? 1 : 0);
+    const d0 = (A.y - B.y) || (A.d - B.d);
+    if (d0) return d0;
+    if (a !== b) return a < b ? -1 : 1;
+    if (this.xifen){
+      this.ensureYin();
+      const c = this.yinCombo || {};
+      const ma = (c.mdByCombo && c.mdByCombo[sa]) || "";
+      const mb = (c.mdByCombo && c.mdByCombo[sb]) || "";
+      return this.medialRank(ma) - this.medialRank(mb) || (sa < sb ? -1 : sa > sb ? 1 : 0);
+    }
+    return 0;
   },
   /* 拟音模式一键按摄分组：拟音韵母按其主摄归组；mergeClose 合并江宕/止蟹/梗曾 */
   presetYinSheGroups(mergeClose){
@@ -1028,12 +1111,12 @@ const P2Graph = {
       ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
     const involved = new Set();
     this.nodes.forEach(n => {
-      const y = this.yinYmOf(n);
+      const y = this.yinSymOf(n);
       if (y) involved.add(y);
     });
     const byKey = {};
     involved.forEach(v => {
-      const she = map[v];
+      const she = map[this.symUnit(v)];
       if (!she) return;
       const key = (mergeMap && mergeMap[she]) || she;
       (byKey[key] = byKey[key] || []).push(v);
@@ -2284,6 +2367,8 @@ registerPage({
       ["切韵", "盛唐", "韵图", "北宋", "金蒙"].map(e =>
         '<label><input type="radio" name="p2-yinera" value="' + e + '"' +
         ((P2Graph.yinEra || "切韵") === e ? " checked" : "") + "> " + e + "</label>").join("") +
+      '<label style="margin-left:12px" title="最小标签按介音+韵母拆开（Ca、C̙aˤn 这种）">' +
+      '<input type="checkbox" id="p2-xifen"' + (P2Graph.xifen ? " checked" : "") + "> 韵母细分</label>" +
       "</div>" +
       '<div class="btn-row">' +
       '<button id="p2-yg-add">添加组</button>' +
@@ -2291,6 +2376,7 @@ registerPage({
       '<button id="p2-yg-she">一键按摄分组</button>' +
       '<button id="p2-yg-she2">一键按摄分组（不分江宕、止蟹、梗曾）</button>' +
       '<button id="p2-yg-yin" style="display:none">一键按韵母分组</button>' +
+      '<button id="p2-yg-split" style="display:none">一键细分</button>' +
       '<span class="mount-note" style="margin:0">未分组的韵母不着色</span>' +
       "</div>" +
       '<div class="yg-wrap" id="p2-groups"></div>' +
@@ -2314,6 +2400,8 @@ registerPage({
       if (bShe) bShe.style.display = (!yin || !mergeOnly) ? "" : "none";
       if (bShe2) bShe2.style.display = (!yin || mergeOnly) ? "" : "none";
       if (bYin) bYin.style.display = yin ? "" : "none";
+      const bSplit = yg.querySelector("#p2-yg-split");
+      if (bSplit) bSplit.style.display = (yin && P2Graph.xifen) ? "" : "none";
     };
     panel.querySelector("#p2-colormode").addEventListener("change", ev => {
       const mode = ev.target.value;
@@ -2341,6 +2429,28 @@ registerPage({
       }
       P2Graph.applyColors();
       P2Graph.renderUnassigned();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    const p2xf = yg.querySelector("#p2-xifen");
+    if (p2xf) p2xf.addEventListener("change", ev => {
+      P2Graph.xifen = ev.target.checked;
+      P2Graph.yunmuGroups = [];
+      P2Graph.manualGroup.yunmu = {};
+      P2Graph.presetYinGroups();
+      syncYinUI();
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.renderUnassigned();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
+    const p2split = yg.querySelector("#p2-yg-split");
+    if (p2split) p2split.addEventListener("click", () => {
+      P2Graph.splitYinGroups();
+      P2Graph.manualGroup.yunmu = {};
+      renderYG();
+      P2Graph.applyColors();
       P2Graph.updateStatLegend();
       P2Graph.wake();
     });

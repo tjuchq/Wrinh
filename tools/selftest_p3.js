@@ -774,6 +774,13 @@ check("细分一键按摄：通 组内为组合标签",
       P3.groups.length === 1 && P3.groups[0].name === "通" &&
       P3.groups[0].items.slice().sort().join("|") === "C̙uk|C̙uŋ",
       P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
+P3.xifen = true; P3.ymMode = "yin"; P3.yinEra = "切韵"; P3._yinIdx = null;
+P3.groups = [];
+P3.splitYinGroups();
+check("一键细分：每个组合各成一组",
+      P3.groups.map(g => g.name).sort().join("|") === "C̙uk|C̙uŋ" &&
+      P3.groups.every(g => g.items.length === 1 && g.items[0] === g.name),
+      P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
 P3.setYmMode("cq");
 check("细分后切回 cq：单位恢复切韵韵母", P3.unitOf(P3.segs[0].items[0]) === "東一",
       P3.unitOf(P3.segs[0].items[0]));

@@ -686,6 +686,22 @@ const P3 = {
       ? "韵部分组口径：按拟音（" + (this.yinEra || "切韵") + "）——下方韵母池已换成拟音韵母"
       : "韵部分组口径：按切韵韵母组");
   },
+  /* 一键细分：每个「介音+韵母」组合各成一组（需 按拟音 + 韵母细分） */
+  splitYinGroups(){
+    if (this.ymMode !== "yin" || !this.xifen){
+      toast("先在「按拟音韵母分组」下勾「韵母细分」，再点一键细分");
+      return;
+    }
+    const used = this.usedYms();
+    if (!used.size){ toast("还没有可分组的韵母：请先取数"); return; }
+    this.clearCharGroups();
+    this.groups = [...used].sort((a, b) => this.yinOrdCmp(a, b))
+      .map(u => ({ name: u, items: [u] }));
+    this.syncPool();
+    this.renderPool();
+    this.refreshAfterGroups();
+    toast("已按细分拆成 " + this.groups.length + " 组");
+  },
   setXifen(on){
     on = !!on;
     if (on === this.xifen) return;
@@ -3168,6 +3184,7 @@ registerPage({
       '<button id="p3-g-yun">一键按韵+等分组</button>' +
       '<button id="p3-g-shed">一键按摄+等分组</button>' +
       '<button id="p3-g-shed2">一键按摄+等分组（江宕/止蟹/梗曾合并）</button>' +
+      '<button id="p3-g-split" style="display:none">一键细分</button>' +
       '<span class="mount-note" style="margin:0">未分组的韵母不参与统计</span>' +
       "</div>" +
       '<div class="yg-wrap" id="p3-groups"></div>' +
@@ -3282,6 +3299,8 @@ registerPage({
       if (zrow) zrow.style.display = yin ? "none" : "";
       const yunBtn = document.getElementById("p3-g-yun");
       if (yunBtn) yunBtn.textContent = yin ? "一键按拟音韵母分组" : "一键按韵+等分组";
+      const bSplit = document.getElementById("p3-g-split");
+      if (bSplit) bSplit.style.display = (yin && P3.xifen) ? "" : "none";
       const ph = document.getElementById("p3-poolhead");
       if (ph) ph.textContent = (yin ? "拟音韵母池（" + (P3.yinEra || "切韵") + "）" : "韵母池") +
         "（拖入上方分组框）";
@@ -3299,7 +3318,9 @@ registerPage({
         syncGmodeUI();
       }));
     calc.querySelectorAll("#p3-xifen").forEach(cb =>
-      cb.addEventListener("change", ev => P3.setXifen(ev.target.checked)));
+      cb.addEventListener("change", ev => { P3.setXifen(ev.target.checked); syncGmodeUI(); }));
+    const gsplit = grp.querySelector("#p3-g-split");
+    if (gsplit) gsplit.addEventListener("click", () => P3.splitYinGroups());
     calc.querySelector("#p3-zhuang").addEventListener("change", ev => {
       P3.zhuangToEr = ev.target.checked;
       P3.reunit();
