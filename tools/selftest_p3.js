@@ -781,6 +781,34 @@ check("一键细分：每个组合各成一组",
       P3.groups.map(g => g.name).sort().join("|") === "C̙uk|C̙uŋ" &&
       P3.groups.every(g => g.items.length === 1 && g.items[0] === g.name),
       P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
+/* 分开合口（切韵口径，2026-12-16） */
+P3.ymMode = "cq"; P3.xifen = false; P3.fhk = false; P3._yinIdx = null;
+P3._huByPos = null;
+P3.segs = [{ title: "t", items: [
+  { ch: "干", ym: "寒", pos: "見開一寒平" },
+  { ch: "官", ym: "寒", pos: "見合一寒平" },
+  { ch: "麻", ym: "麻二", pos: "明二麻平" },
+  { ch: "華", ym: "麻二", pos: "匣合二麻平" }
+] }];
+P3.fhk = true;
+const fu = P3.segs[0].items.map(it => P3.unitOf(it));
+check("分开合口：寒开/寒合/麻二开/麻二合",
+      fu.join("|") === "寒开|寒合|麻二开|麻二合", fu.join("|"));
+P3.presetYunGroups();
+check("分开合口·一键按韵+等：组名寒/麻二，组内含开合变体",
+      P3.groups.map(g => g.name).sort().join("|") === "寒|麻二" &&
+      P3.groups.map(g => g.items.slice().sort().join(",")).sort().join("|") === "寒合,寒开|麻二合,麻二开",
+      P3.groups.map(g => g.name + ":" + g.items.join(",")).join(" / "));
+P3.fhk = false;
+check("关分开合口：单位回到寒",
+      P3.unitOf(P3.segs[0].items[0]) === "寒",
+      P3.unitOf(P3.segs[0].items[0]));
+P3.segs = [{ title: "t", items: [
+  { ch: "東", ym: "東一", mark: "東一平" },
+  { ch: "董", ym: "東一", mark: "東一上" },
+  { ch: "凍", ym: "東一", mark: "東一去" },
+  { ch: "屋", ym: "東一", mark: "東一入" }
+] }];
 P3.setYmMode("cq");
 check("细分后切回 cq：单位恢复切韵韵母", P3.unitOf(P3.segs[0].items[0]) === "東一",
       P3.unitOf(P3.segs[0].items[0]));

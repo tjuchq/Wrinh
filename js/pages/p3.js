@@ -50,7 +50,8 @@ const P3 = {
   rowMode: "group",      // group（行=韵部）| yunmu（行=韵母）
   ymMode: "cq",          // 韵部分组口径：cq=切韵韵母组（默认）| yin=按拟音
   yinEra: "切韵",        // 按拟音口径的拟音时代：切韵|盛唐|韵图|北宋|金蒙
-  xifen: false,          // 韵母细分：最小标签按「介音+韵母」拆（C̙aˤn 这种，2026-12-16）
+  xifen: false,          // 细分：最小标签按「介音+韵母」拆（C̙aˤn 这种，2026-12-16）
+  fhk: false,            // 分开合口：切韵口径下小标签加 开/合 后缀（寒开、麻二合，2026-12-16）
   gran: "deng",          // 已取消（保留字段不生效）：韵部粒度固定为「韵+等」
   src: "",               // 数据来源：p1 | text | manual
   segs: [],              // [{title, items:[{ch, ym}]}]
@@ -606,13 +607,68 @@ const P3 = {
   },
   unitOf(it){
     if (!it) return "";
-    if (this.ymMode !== "yin") return it.ym || "";
+    if (this.ymMode !== "yin"){
+      const b = it.ym || "";
+      return (this.fhk && b) ? b + this.huSuffix(it) : b;
+    }
     const v = this.yinUnitOf(it);
     return v || it.ym || "";
   },
+  /* 呼：判定表优先，空呼用拟音介音 w/ɥ 兜底（一次性建表） */
+  huByPosMap(){
+    if (this._huByPos) return this._huByPos;
+    const m = {};
+    const d = DataHub.get("中古韵字判定表.csv");
+    ((d && d.objects) || []).forEach(o => {
+      const p2 = o["音韻地位"]; if (!p2) return;
+      if (!(p2 in m)) m[p2] = "";
+      if (o["呼"]) m[p2] = o["呼"];
+    });
+    const yt = DataHub.get("中古拟音表.csv");
+    ((yt && yt.objects) || []).forEach(o => {
+      const p2 = o["音韻地位"]; if (!p2 || m[p2]) return;
+      const md = String(o["切韵介音"] || "") + String(o["北宋介音"] || "");
+      m[p2] = /[wɥ]/.test(md) ? "合" : "開";
+    });
+    this._huByPos = m;
+    return m;
+  },
+  huSuffix(it){
+    const pos = this.posOfItem ? this.posOfItem(it) : ((it && it.pos) || "");
+    const hu = (pos && this.huByPosMap()[pos]) || "";
+    return hu === "合" ? "合" : (hu === "開" ? "开" : "");
+  },
+  /* 分开合口后的标签 → 基础韵母（「合」韵本身是韵目，需查表确认再剥） */
+  cqBase(u){
+    const t = String(u || "");
+    if (this.fhk && t.length >= 2 && /[开合]$/.test(t)){
+      const b = t.slice(0, -1);
+      if ((this.unitInfo && this.unitInfo[b]) || (this.ymInfo && this.ymInfo[b])) return b;
+    }
+    return t;
+  },
+  /* 一键分组的 items 展开（切韵口径·分开合口） */
+  expandCqItems(items){
+    if (!this.fhk || this.ymMode === "yin") return items.slice();
+    const used = this.usedYms();
+    const byBase = {};
+    used.forEach(u => {
+      const b = this.cqBase(u);
+      (byBase[b] = byBase[b] || []).push(u);
+    });
+    const out = [];
+    items.forEach(u => {
+      const vs = byBase[this.cqBase(u)] || [];
+      if (vs.length) out.push.apply(out, vs.slice().sort());
+      else out.push(u);
+    });
+    return out;
+  },
   /* 细分符号（组合标签）→ 韵母；未细分或未收录时原样返回 */
   symUnit(sym){
-    if (!this.xifen || this.ymMode !== "yin" || !sym) return sym;
+    if (!sym) return sym;
+    if (this.ymMode !== "yin") return this.fhk ? this.cqBase(sym) : sym;
+    if (!this.xifen) return sym;
     const idx = this.buildYinIndex();
     return (idx && idx.cUnit[sym]) || sym;
   },
@@ -646,8 +702,17 @@ const P3 = {
   },
   /* 当前口径下的单位顺序：cq＝固定韵母序；yin＝韵段首见后按字符序 */
   currentUnitOrder(){
-    if (this.ymMode !== "yin")
-      return this.unitOrder.length ? this.unitOrder : this.ymOrder;
+    if (this.ymMode !== "yin"){
+      const base = this.unitOrder.length ? this.unitOrder : this.ymOrder;
+      if (!this.fhk) return base;
+      const used = this.usedYms();
+      const bi = new Map(base.map((u, i) => [u, i]));
+      return [...used].sort((a, b) => {
+        const ua = this.cqBase(a), ub = this.cqBase(b);
+        const ia = bi.has(ua) ? bi.get(ua) : 9999, ib = bi.has(ub) ? bi.get(ub) : 9999;
+        return (ia - ib) || (a < b ? -1 : a > b ? 1 : 0);
+      });
+    }
     const seen = new Set(), order = [];
     this.segs.forEach(s => s.items.forEach(it => {
       const u = this.unitOf(it);
@@ -701,6 +766,19 @@ const P3 = {
     this.renderPool();
     this.refreshAfterGroups();
     toast("已按细分拆成 " + this.groups.length + " 组");
+  },
+  setFhk(on){
+    on = !!on;
+    if (on === this.fhk) return;
+    this.fhk = on;
+    this.groups = [];
+    this.clearCharGroups();
+    this.stats = null;
+    this.syncPool();
+    this.renderPool();
+    this.renderSegs();
+    this.renderMatrix();
+    toast(on ? "分开合口：切韵韵母按 开/合 拆开（分组已重置）" : "已关分开合口（分组已重置）");
   },
   setXifen(on){
     on = !!on;
@@ -1707,6 +1785,18 @@ const P3 = {
       return;
     }
     this.clearCharGroups();
+    if (this.fhk && this.ymMode !== "yin"){
+      const ord = this.unitOrder.length ? this.unitOrder : this.ymOrder;
+      const byBase = {};
+      used.forEach(u => { const b = this.cqBase(u); (byBase[b] = byBase[b] || []).push(u); });
+      this.groups = ord.filter(b => byBase[b])
+        .map(b => ({ name: b, items: byBase[b].slice().sort() }));
+      this.sortGroups();
+      this.syncPool();
+      this.renderPool();
+      this.refreshAfterGroups();
+      return;
+    }
     this.groups = this.currentUnitOrder()
       .filter(y => used.has(y)).map(y => ({ name: y, items: [y] }));
     this.sortGroups();
@@ -1722,9 +1812,11 @@ const P3 = {
     if (!used.size){ toast("还没有可分组的韵母：请先取数"); return; }
     const mergeMap = mergeClose
       ? { 江: "江宕", 宕: "江宕", 止: "止蟹", 蟹: "止蟹", 梗: "梗曾", 曾: "梗曾" } : null;
+    const usedBase = new Set();
+    used.forEach(u => usedBase.add(this.cqBase(u)));
     const byKey = {};
     this.unitOrder.forEach(y => {
-      if (!used.has(y)) return;
+      if (!usedBase.has(y)) return;
       const info = this.unitInfo[y] || {};
       if (!info.she) return;
       const she = (mergeMap && mergeMap[info.she]) || info.she;
@@ -1732,7 +1824,7 @@ const P3 = {
       (byKey[key] = byKey[key] || []).push(y);
     });
     this.clearCharGroups();
-    this.groups = Object.keys(byKey).map(k => ({ name: k, items: byKey[k] }));
+    this.groups = Object.keys(byKey).map(k => ({ name: k, items: this.expandCqItems(byKey[k]) }));
     this.sortGroups();
     this.syncPool();
     this.renderPool();
@@ -3192,6 +3284,8 @@ registerPage({
       '<div class="yg-wrap" id="p3-pool"></div>' +
       '<div class="opt-row" id="p3-zhuangrow" style="margin-top:10px">' +
       '<label><input type="checkbox" id="p3-zhuang"> 庄组一律归二等（勾选后可能出现「陽二」这类韵）</label>' +
+      '<label style="margin-left:16px" title="切韵小标签按开/合拆开（寒开、寒合、麻二开、麻二合）">' +
+      '<input type="checkbox" id="p3-fhk"' + (P3.fhk ? " checked" : "") + "> 分开合口</label>" +
       "</div>" +
       "</div>" +
       '<div class="btn-row" style="margin-top:12px">' +
@@ -3321,6 +3415,7 @@ registerPage({
       cb.addEventListener("change", ev => { P3.setXifen(ev.target.checked); syncGmodeUI(); }));
     const gsplit = grp.querySelector("#p3-g-split");
     if (gsplit) gsplit.addEventListener("click", () => P3.splitYinGroups());
+    calc.querySelector("#p3-fhk").addEventListener("change", ev => P3.setFhk(ev.target.checked));
     calc.querySelector("#p3-zhuang").addEventListener("change", ev => {
       P3.zhuangToEr = ev.target.checked;
       P3.reunit();

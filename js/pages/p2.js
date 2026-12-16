@@ -37,6 +37,7 @@ const P2Graph = {
   colorMode: "none",               // none=不着色(默认) | cluster=按聚类 | yunmugroup=按切韵韵母 | yin=按拟音
   yinEra: "切韵",                  // 按拟音着色：切韵|盛唐|韵图|北宋|金蒙
   xifen: false,                    // 韵母细分：最小标签按「介音+韵母」拆（2026-12-16）
+  fhk: false,                      // 分开合口：切韵口径下小标签加 开/合 后缀（2026-12-16）
   mergeSame: false,                // 同字异音合并为同一字（默认分字）
   k: 5,                            // 聚类数（着色/导出分组用，球形 k-means）
   linkMode: "seq",                 // seq=顺次连接（默认） | pair=两两连接
@@ -764,11 +765,43 @@ const P2Graph = {
 
   /* 节点的切韵韵目：节点自带（页1读音/粘贴标识解析所得）优先，
      回退判定表映射（分字用 字·判定值，合并用 字首韵） */
+  /* 呼：判定表优先，空呼用拟音介音 w/ɥ 兜底（一次性建表） */
+  huByPosMap(){
+    if (this._huByPos) return this._huByPos;
+    const m = {};
+    const d = DataHub.get("中古韵字判定表.csv");
+    ((d && d.objects) || []).forEach(o => {
+      const p2 = o["音韻地位"]; if (!p2) return;
+      if (!(p2 in m)) m[p2] = "";
+      if (o["呼"]) m[p2] = o["呼"];
+    });
+    const yt = DataHub.get("中古拟音表.csv");
+    ((yt && yt.objects) || []).forEach(o => {
+      const p2 = o["音韻地位"]; if (!p2 || m[p2]) return;
+      const md = String(o["切韵介音"] || "") + String(o["北宋介音"] || "");
+      m[p2] = /[wɥ]/.test(md) ? "合" : "開";
+    });
+    this._huByPos = m;
+    return m;
+  },
+  /* 分开合口后的标签 → 基础韵母 */
+  cqBaseOf(u){
+    const t = String(u || "");
+    if (this.fhk && t.length >= 2 && /[开合]$/.test(t)){
+      const b = t.slice(0, -1);
+      if ((this.yunmuOrder || []).indexOf(b) >= 0) return b;
+    }
+    return t;
+  },
   yunmuOf(n){
     if (this.colorMode === "yin") return this.yinSymOf(n);
-    return (this.manualYm && this.manualYm[n.key]) || n.ym ||
+    const b = (this.manualYm && this.manualYm[n.key]) || n.ym ||
       (this.yunmu1 ? this.yunmu1[n.ch] : "") ||
       (!this.mergeSame && this.yunmu2 ? this.yunmu2[n.key] : "") || "";
+    if (!this.fhk || !b) return b;
+    const st = this.yinStatusOf(n);
+    const hu = (st && this.huByPosMap()[st]) || "";
+    return b + (hu === "合" ? "合" : (hu === "開" ? "开" : ""));
   },
 
   /* 按拟音着色：字(+读音标记/判定值) → 该时代韵母（去声调） */
@@ -1312,9 +1345,24 @@ const P2Graph = {
       merge("止", "蟹", "止蟹");
       merge("梗", "曾", "梗曾");
     }
-    /* 只保留当前图形涉及到的韵母（未涉及的不显示） */
+    /* 只保留当前图形涉及到的韵母（未涉及的不显示）；分开合口时展开成 开/合 */
     if (involved.size){
-      groups.forEach(g => { g.items = g.items.filter(y => involved.has(y)); });
+      const invBase = new Set();
+      involved.forEach(u => invBase.add(this.cqBaseOf(u)));
+      groups.forEach(g => { g.items = g.items.filter(y => invBase.has(y)); });
+    }
+    if (this.fhk){
+      const byBase = {};
+      involved.forEach(u => { const b = this.cqBaseOf(u); (byBase[b] = byBase[b] || []).push(u); });
+      groups.forEach(g => {
+        const out = [];
+        g.items.forEach(b => {
+          const vs = byBase[b];
+          if (vs) out.push.apply(out, vs.slice().sort());
+          else out.push(b);
+        });
+        g.items = out;
+      });
     }
     this.yunmuGroups = groups;
   },
@@ -1329,7 +1377,17 @@ const P2Graph = {
       const y = this.yunmuOf(n);
       if (y) involved.add(y);
     });
-    const order = this.yunmuOrder || [];
+    let order = this.yunmuOrder || [];
+    if (this.fhk){
+      const ord2 = [];
+      order.forEach(b => {
+        ["开", "合"].forEach(sfx => {
+          const u = b + sfx;
+          if (involved.has(u)) ord2.push(u);
+        });
+      });
+      order = ord2;
+    }
     const inOrder = order.filter(y => involved.has(y) && !assigned.has(y));
     const rest = [...involved].filter(y => !assigned.has(y) && !order.includes(y))
                               .sort((a, b) => this.colorMode === "yin"
@@ -2370,6 +2428,10 @@ registerPage({
       '<label style="margin-left:12px" title="最小标签按介音+韵母拆开（Ca、C̙aˤn 这种）">' +
       '<input type="checkbox" id="p2-xifen"' + (P2Graph.xifen ? " checked" : "") + "> 韵母细分</label>" +
       "</div>" +
+      '<div class="opt-row" id="p2-fhk-row" style="display:none">' +
+      '<label title="切韵小标签按开/合拆开（寒开、寒合、麻二开、麻二合）">' +
+      '<input type="checkbox" id="p2-fhk"' + (P2Graph.fhk ? " checked" : "") + "> 分开合口</label>" +
+      "</div>" +
       '<div class="btn-row">' +
       '<button id="p2-yg-add">添加组</button>' +
       '<button id="p2-yg-reset">重置分组</button>' +
@@ -2395,6 +2457,8 @@ registerPage({
       const mergeOnly = yin && (era === "北宋" || era === "金蒙");
       const eraRow = yg.querySelector("#p2-yinera-row");
       if (eraRow) eraRow.style.display = yin ? "" : "none";
+      const fhkRow = yg.querySelector("#p2-fhk-row");
+      if (fhkRow) fhkRow.style.display = (!yin && P2Graph.colorMode === "yunmugroup") ? "" : "none";
       const bShe = yg.querySelector("#p2-yg-she"), bShe2 = yg.querySelector("#p2-yg-she2"),
             bYin = yg.querySelector("#p2-yg-yin");
       if (bShe) bShe.style.display = (!yin || !mergeOnly) ? "" : "none";
@@ -2469,6 +2533,17 @@ registerPage({
         P2Graph.updateStatLegend();
         P2Graph.wake();
       }));
+    const p2fhk = yg.querySelector("#p2-fhk");
+    if (p2fhk) p2fhk.addEventListener("change", ev => {
+      P2Graph.fhk = ev.target.checked;
+      P2Graph.yunmuGroups = [];
+      P2Graph.manualGroup.yunmu = {};
+      renderYG();
+      P2Graph.applyColors();
+      P2Graph.renderUnassigned();
+      P2Graph.updateStatLegend();
+      P2Graph.wake();
+    });
     yg.querySelector("#p2-yg-add").addEventListener("click", () => {
       (P2Graph.yunmuGroups = P2Graph.yunmuGroups || []).push({ name: "组" + (P2Graph.yunmuGroups.length + 1), items: [] });
       renderYG();
