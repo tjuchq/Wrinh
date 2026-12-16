@@ -231,6 +231,17 @@ const P1 = {
     return m.get(ch) || "";
   },
 
+  /* 转换用字形候选池：简→繁候选 + 异体候选 +（原字是判定表正字时）原字，
+     统一走 commonGlyph 取常见形（避免「繁體」列罕用异体顶掉正字） */
+  convCands(src){
+    const base = this.charMap.get(src) || [];
+    const cands = this.charCands(src) || [];
+    const fp = base.concat(cands);
+    const jm = (this.judgeMap && this.judgeMap.size) ? this.judgeMap : this.buildJudge();
+    if (jm.has(src)) fp.push(src);
+    return [...new Set(fp)];
+  },
+
   /* 整句转换（题名用）：词组优先，字级取建议项或已选值 */
   convert(text){
     if (!this.charMap || !this.charMap.size) this.buildS2T();
@@ -247,7 +258,10 @@ const P1 = {
       }
       if (hit){ out += hit[1]; i += hit[0].length; continue; }
       const cc = this.charMap.get(ch);
-      out += (cc && cc.length) ? this.commonGlyph(cc) : ch;   // 题名取常见形
+      if (cc && cc.length){
+        const fp = this.convCands(ch);
+        out += this.commonGlyph(fp.length ? fp : cc);
+      } else out += ch;
       i++;
     }
     return out;
@@ -587,7 +601,10 @@ const P1 = {
       let ch;
       if (this.CONV_PREF[src]) ch = this.CONV_PREF[src];
       else if (this.CONV_KEEP.has(src)) ch = src;
-      else ch = this.commonGlyph(base);
+      else {
+        const fp = this.convCands(src);
+        ch = this.commonGlyph(fp.length ? fp : [src]);   // 简→繁后过一遍常见形
+      }
       if (!pool.includes(ch)) pool.unshift(ch);
       return { ch, pool };
     };

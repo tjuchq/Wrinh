@@ -25,7 +25,7 @@ function loadCsv(name){
   vm.runInContext("DataHub.store[" + JSON.stringify(name) + "] = { rows: __r, objects: __o, updatedAt: new Date(), error: null };",
     Object.assign(sandbox, { __r: rows, __o: objects }));
 }
-["中古韵字判定表.csv", "异体字表.csv", "简繁词组.csv", "中古多音字表.csv", "中古音韵地位表.csv"].forEach(loadCsv);
+["中古韵字判定表.csv", "异体字表.csv", "简繁词组.csv", "中古多音字表.csv", "中古音韵地位表.csv", "生僻字表.csv"].forEach(loadCsv);
 const P1 = vm.runInContext("P1", sandbox);
 P1.buildS2T(); P1.buildJudge(); P1.buildYitizi(); P1.buildStatus();
 P1.state.markPoly = true;
