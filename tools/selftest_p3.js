@@ -631,8 +631,8 @@ P3.manual = {
   units: mEx.units.map(u => ({ gi: (u[0] || 1) - 1, sum: Number(u[1]) || 0, sumsq: Number(u[2]) || 0 }))
 };
 P3.stats = null; P3.computeManualMsoeg();
-check("手动 M 法示例：6 个韵部分组 / 22 个M式地位可载入计算",
-      P3.stats && P3.manual.groups.length === 6 && P3.manual.units.length === 22 &&
+check("手动 M 法示例：6 个韵部分组 / 29 个M式地位可载入计算",
+      P3.stats && P3.manual.groups.length === 6 && P3.manual.units.length === 29 &&
       P3.msoegFinal && near(P3.msoegFinal.index[0][1], 57.40516545601291, 1e-6),
       P3.msoegFinal ? "R12=" + P3.msoegFinal.index[0][1] : "");
 const tEx = exampleAll.traditional;
