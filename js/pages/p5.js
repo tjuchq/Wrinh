@@ -130,7 +130,7 @@ const P5 = {
 
   /* 反查·字频分级与排序（2026-11-30 新增；2026-12-01 并入古籍库后按用户口径校准）
    分级标准：命中＝诗文库字频 ≥ x **且** 总字频 ≥ y（二者同时满足）
-   当前命中数：极常用 3,161｜较常用 6,012｜一般 8,469（全部 19,500） */
+   当前命中数：极常用 3,547｜较常用 7,521｜一般 11,595（全部 27,098；2026-12-17 按生僻字表重核） */
   FREQ_CLASSES: [
     { key: "very", name: "极常用", x: 5000, y: 10000 },
     { key: "more", name: "较常用", x: 500, y: 1000 },
@@ -615,6 +615,8 @@ const P5 = {
       const hits = r.hits.slice().sort((a, b) => {
         const ca = a["音韻地位"] === common, cb = b["音韻地位"] === common;
         if (ca !== cb) return ca ? -1 : 1;
+        const ga = a["小韻號"] ? 0 : 1, gb = b["小韻號"] ? 0 : 1;
+        if (ga !== gb) return ga - gb;   // 廣韻行优先于王三补充行
         const va = this.VALS.indexOf(a["判定值"]), vb = this.VALS.indexOf(b["判定值"]);
         if (va !== vb) return (va < 0 ? 9 : va) - (vb < 0 ? 9 : vb);
         return (a["音韻地位"] || "").localeCompare(b["音韻地位"] || "", "zh");

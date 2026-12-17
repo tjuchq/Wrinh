@@ -24,12 +24,12 @@ const App = {
     const head = document.querySelector("header");
     const btn = document.getElementById("nav-toggle");
     const setNavOpen = open => {
-      head.classList.toggle("nav-open", open);
+      head.classList.toggle("nav-closed", !open);
       btn.textContent = open ? "收起目录" : "目录";
       btn.setAttribute("aria-expanded", String(open));
     };
-    btn.onclick = () => setNavOpen(!head.classList.contains("nav-open"));
-    nav.onclick = e => { if (e.target.closest("a")) setNavOpen(false); };
+    setNavOpen(true);   // 窄屏默认展开：目录现为一行，不再遮挡内容；桌面端按钮隐藏，无影响
+    btn.onclick = () => setNavOpen(head.classList.contains("nav-closed"));
   },
 
   async route(){
@@ -92,6 +92,13 @@ async function boot(){
 
   const scr = document.getElementById("boot-screen");
   const status = document.getElementById("boot-status");
+
+  /* 线上版保留首页选择入口（进入上次位置 / 第1、5、6页），去掉「更新数据」 */
+  const bu = document.getElementById("boot-update");
+  if (bu) bu.style.display = "none";
+  const tag = scr ? scr.querySelector(".tag-plan") : null;
+  if (tag) tag.textContent = "内置数据快照";
+
   if (status) status.textContent = "正在载入内置数据…";
 
   /* 只解析 data/data-bundle.js，不发起任何 CSV 网络请求；只有缺表时才回退拉取 */
@@ -99,18 +106,40 @@ async function boot(){
     if (!DataHub.loadFromBundle(n)) await DataHub.load(n);
   }));
 
-  if (scr) scr.remove();
+  const renderStatus = () => {
+    if (!status) return;
+    const lines = BOOT_TABLES.map(n => {
+      const d = DataHub.get(n);
+      const ok = d && d.objects && d.objects.length;
+      const extra = ok ? "（" + d.objects.length + " 行）" : (d && d.error ? "（" + d.error + "）" : "（未加载）");
+      return (ok ? "✓ " : "✗ ") + n + extra;
+    });
+    lines.push('<span class="mount-note">线上版：数据来自内置快照，不再逐表更新；选择要进入的页面即可。</span>');
+    status.innerHTML = lines.join("<br>");
+  };
+  renderStatus();
   applySiteInfo();
   setConn(true, "静态托管 · 内置数据快照");
 
-  /* 没有 hash 时回到上次打开的页面（replaceState 不触发 hashchange，避免渲染两次） */
-  if (!location.hash){
-    let lastId = "";
-    try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
-    if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
-    try{ history.replaceState(null, "", "#/" + lastId); }catch(e){ }
-  }
-  App.route();
+  /* 上次位置：没有记忆时进第 1 页 */
+  let lastId = "";
+  try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
+  if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
+
+  const enter = id => {
+    if (scr) scr.remove();
+    const h = "#/" + id;
+    if ((location.hash || "") !== h){
+      /* replaceState 不触发 hashchange，避免渲染两次，也不多占一条历史记录 */
+      try{ history.replaceState(null, "", h); }catch(e){ location.hash = h; return; }
+    }
+    App.route();
+  };
+
+  const bl = document.getElementById("boot-last");
+  if (bl) bl.onclick = () => enter(lastId);
+  document.querySelectorAll("[data-boot-page]").forEach(b =>
+    b.onclick = () => enter(b.dataset.bootPage));
 }
 
 if (document.readyState === "loading"){

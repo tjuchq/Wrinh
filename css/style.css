@@ -325,7 +325,8 @@ input[type="number"]{font-size:16px}
 #p6-result #p6-base,#p6-result .p6-sum-yin,#p6-result .p6-summary .yin{font-size:20px}
 
 /* ============================================================
-   窄屏适配（手机 / 平板）：页头目录折叠成按钮，避免占满首屏
+   窄屏适配（手机 / 平板）：页头目录默认展开为一行（可横向滑动），
+   点「收起目录」可折叠成按钮
    ============================================================ */
 #nav-toggle{display:none}
 @media (max-width:900px){
@@ -336,9 +337,9 @@ input[type="number"]{font-size:16px}
         text-overflow:ellipsis;white-space:nowrap}
   .conn .dot{flex:0 0 auto}
   #nav-toggle{display:inline-block;flex:0 0 auto;font-size:15px;padding:5px 12px}
-  nav{order:9;flex:0 0 100%;display:none;flex-wrap:nowrap;gap:6px;
+  nav{order:9;flex:0 0 100%;display:flex;flex-wrap:nowrap;gap:6px;
       overflow-x:auto;-webkit-overflow-scrolling:touch;padding:2px 0 4px}
-  header.nav-open nav{display:flex}
+  header.nav-closed nav{display:none}
   nav a{flex:0 0 auto;white-space:nowrap;font-size:15px;padding:6px 12px;
         background:#fbfaf7;border:1px solid var(--line)}
   nav a.active{background:var(--accent);color:#fff}
