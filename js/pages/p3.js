@@ -165,8 +165,8 @@ const P3 = {
     return this.unitKey(c.yun, c.deng, c.zu);
   },
 
-  /* 段内读音消歧（跟韵段）：与页1 同一套打分——
-     候选判定值段内支持×100 + 候选韵母支持×5 + 候选本摄支持×3 + 互认摄支持 */
+  /* 段内读音消歧（跟韵段）：与页1 同一套打分（utils.segScoreOf）——
+     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2） */
   resolveSeg(raw){
     const cands = raw.map(it => {
       if (this.manualStatus && this.manualStatus[it.ch]){
@@ -190,15 +190,17 @@ const P3 = {
       return this.lookupCands(it.ch).map(c => ({
         ym: this.unitKey(c.yun, c.deng, c.zu),
         pan: c.pan || "", pos: c.pos || "", she: c.she || "",
-        yun: c.yun, deng: c.deng, zu: c.zu }));
+        yun: c.yun, deng: c.deng, zu: c.zu, common: !!c.common }));
     });
     const chosen = cands.map(l => l[0] || null);
-    const cnt = {}, rcnt = {}, scnt = {};
+    const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
     chosen.forEach(cd => {
       if (!cd) return;
       if (cd.pan) cnt[cd.pan] = (cnt[cd.pan] || 0) + 1;
       if (cd.ym) rcnt[cd.ym] = (rcnt[cd.ym] || 0) + 1;
       if (cd.she) scnt[cd.she] = (scnt[cd.she] || 0) + 1;
+      const td = segToneOf(cd.pos);
+      if (td) tcnt[td] = (tcnt[td] || 0) + 1;
     });
     return raw.map((it, i) => {
       const list = cands[i];
@@ -209,22 +211,23 @@ const P3 = {
         cnt[self.pan] = Math.max(0, (cnt[self.pan] || 0) - 1);
         rcnt[self.ym] = Math.max(0, (rcnt[self.ym] || 0) - 1);
         scnt[self.she] = Math.max(0, (scnt[self.she] || 0) - 1);
+        const selfTone = segToneOf(self.pos);
+        if (selfTone) tcnt[selfTone] = Math.max(0, (tcnt[selfTone] || 0) - 1);
+        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
         let best = self, bs = -1;
         list.forEach(cd => {
-          const ally = P3_SHE_ALLY[cd.she] || {};
-          let a = 0;
-          Object.keys(ally).forEach(k => { a += (scnt[k] || 0) * ally[k]; });
-          const s = (cnt[cd.pan] || 0) * 100 + (rcnt[cd.ym] || 0) * 5 +
-            (scnt[cd.she] || 0) * 3 + a;
+          const s = segScoreOf(cd.pan, cd.ym, cd.she, segToneOf(cd.pos),
+            !!cd.common, ctx);
           if (s > bs){ bs = s; best = cd; }
         });
         if (best && bs <= 0){
-          const cc = c.candidates.find(x => x.common);
+          const cc = list.find(x => x.common);
           if (cc) best = cc;
         }
         cnt[self.pan] = (cnt[self.pan] || 0) + 1;
         rcnt[self.ym] = (rcnt[self.ym] || 0) + 1;
         scnt[self.she] = (scnt[self.she] || 0) + 1;
+        if (selfTone) tcnt[selfTone] = (tcnt[selfTone] || 0) + 1;
         return { ch: it.ch, ym: best.ym, yun: best.yun, deng: best.deng, zu: best.zu,
                  pos: best.pos || "", mark: it.mark || "" };
       }
@@ -957,6 +960,7 @@ const P3 = {
 
   showReadMenu(ch, ev, si){
     if (typeof P1 === "undefined"){ toast("页1脚本未加载"); return; }
+    const showYin = (this.ymMode === "yin");   /* 拟音只在「按拟音」口径下露面 */
     const j = P1.judgeChar(ch);
     const cands = (j.candidates || []).filter(c => c.s);
     if (this.manualStatus[ch] || !cands.length || j.status === "missing"){
@@ -964,7 +968,7 @@ const P3 = {
       return;
     }
     if (cands.length === 1 && j.status !== "poly"){
-      const vs = this.yinVariantRaw(ch, cands[0].s);
+      const vs = showYin ? this.yinVariantRaw(ch, cands[0].s) : [];
       if (vs.length < 2){
         toast("「" + ch + "」只有一种读音：" + P1.polyOptionLabel(cands[0]));
         return;
@@ -973,11 +977,11 @@ const P3 = {
     const item = this.segs.flatMap(s => s.items).find(x => x.ch === ch);
     const curMark = item ? (item.mark || item.ym || "") : "";
     const era = this.yinEra || "切韵";
-    const curSt = item ? this.yinStatusOf(item) : "";
+    const curSt = (showYin && item) ? this.yinStatusOf(item) : "";
     const curPick = curSt ? this.pickStore()[ch + "|" + curSt + "|" + era] : undefined;
     const optRows = [];
     cands.forEach(c => {
-      const vs = this.yinVariantRaw(ch, c.s);
+      const vs = showYin ? this.yinVariantRaw(ch, c.s) : [];
       const stMatch = curSt ? c.s === curSt : this.sToMark(c.s) === curMark;
       if (!vs.length){
         optRows.push({ v: c.s, k: null, label: P1.polyOptionLabel(c),
@@ -994,19 +998,15 @@ const P3 = {
     if (optRows.length && !optRows.some(o => o.sel)) optRows[0].sel = true;
     const curRaw = (curSt && curPick != null)
       ? (this.yinVariantRaw(ch, curSt)[curPick] || "") : "";
-    const host = document.getElementById("p3-seglist");
     const old = document.getElementById("p3-ctxmenu");
     if (old) old.remove();
     const menu = document.createElement("div");
     menu.id = "p3-ctxmenu";
-    menu.style.cssText = "position:absolute;z-index:20;background:#fffdf6;border:1px solid #d8d2c4;" +
+    menu.style.cssText = "position:fixed;z-index:80;background:#fffdf6;border:1px solid #d8d2c4;" +
       "border-radius:6px;padding:12px 14px;box-shadow:0 3px 14px rgba(0,0,0,.18);" +
-      "font-size:15px;line-height:1.8;min-width:260px";
-    if (getComputedStyle(host).position === "static") host.style.position = "relative";
-    host.appendChild(menu);
-    const rect = host.getBoundingClientRect();
-    menu.style.left = Math.max(0, Math.min(ev.clientX - rect.left + 8, rect.width - 290)) + "px";
-    menu.style.top = (ev.clientY - rect.top + 8) + "px";
+      "font-size:15px;line-height:1.8;min-width:260px;max-width:min(560px,94vw);" +
+      "max-height:78vh;overflow:auto";
+    document.body.appendChild(menu);
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」改读音" +
       (curMark ? ' <span class="mount-note">当前：' + esc(curMark) +
@@ -1024,7 +1024,9 @@ const P3 = {
       '<button id="p3-ctx-gloss">释义</button>' +
       '<button id="p3-ctx-cancel">取消</button></div>' +
       '<div class="mount-note" style="margin-top:4px">' +
-      "改后回写来源（页1 或粘贴框）；页2 有相同韵段时一并同步。拟音按当前时代：" + esc(era) + "。</div>";
+      "改后回写来源（页1 或粘贴框）；页2 有相同韵段时一并同步。" +
+      (showYin ? "拟音按当前时代：" + esc(era) + "。" : "") + "</div>";
+    placePopAt(menu, ev);
     menu.querySelector("#p3-ctx-close").onclick = () => menu.remove();
     menu.querySelector("#p3-ctx-gloss").onclick = ev => showGlossPopup(ch, ev);
     menu.querySelector("#p3-ctx-cancel").onclick = () => menu.remove();
@@ -1052,19 +1054,15 @@ const P3 = {
   },
 
   showManualMenu(ch, ev, si){
-    const host = document.getElementById("p3-seglist");
     const old = document.getElementById("p3-ctxmenu");
     if (old) old.remove();
     const menu = document.createElement("div");
     menu.id = "p3-ctxmenu";
-    menu.style.cssText = "position:absolute;z-index:20;background:#fffdf6;border:1px solid #d8d2c4;" +
+    menu.style.cssText = "position:fixed;z-index:80;background:#fffdf6;border:1px solid #d8d2c4;" +
       "border-radius:6px;padding:12px 14px;box-shadow:0 3px 14px rgba(0,0,0,.18);" +
-      "font-size:15px;line-height:1.8;min-width:280px";
-    if (getComputedStyle(host).position === "static") host.style.position = "relative";
-    host.appendChild(menu);
-    const rect = host.getBoundingClientRect();
-    menu.style.left = Math.max(0, Math.min(ev.clientX - rect.left + 8, rect.width - 310)) + "px";
-    menu.style.top = (ev.clientY - rect.top + 8) + "px";
+      "font-size:15px;line-height:1.8;min-width:280px;max-width:min(560px,94vw);" +
+      "max-height:78vh;overflow:auto";
+    document.body.appendChild(menu);
     menu.innerHTML =
       '<div style="font-weight:bold;margin-bottom:6px">字「' + esc(ch) + "」人工赋音韻地位" +
       ' <button id="p3-man-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
@@ -1076,6 +1074,7 @@ const P3 = {
       '<div class="btn-row" style="margin-top:8px"><button id="p3-man-ok">确定赋值</button>' +
       '<button id="p3-man-clear">清除</button><button id="p3-man-cancel">取消</button></div>' +
       '<div class="mount-note" style="margin-top:4px">手填只影响页3当前数据，不写入 CSV。</div>';
+    placePopAt(menu, ev);
     const scopeOf = () => {
       const el = menu.querySelector('input[name="p3-mscope"]:checked');
       return el ? el.value : "all";
@@ -3540,6 +3539,7 @@ registerPage({
       const c = ev.target.closest(".chip");
       if (!c) return;
       if (p3clickTimer) return;
+      if (P3._ctxAt && Date.now() - P3._ctxAt < 900){ P3._ctxAt = 0; return; }
       const x = ev.clientX, y = ev.clientY, ch = c.dataset.ch;
       const si = parseInt(c.dataset.si, 10);
       p3clickTimer = setTimeout(() => {
@@ -3557,6 +3557,7 @@ registerPage({
       const c = ev.target.closest(".chip");
       if (!c) return;
       ev.preventDefault();
+      P3._ctxAt = Date.now();
       const si = parseInt(c.dataset.si, 10);
       P3.showGroupMenu(c.dataset.ch, ev, isFinite(si) ? si : null);
     });

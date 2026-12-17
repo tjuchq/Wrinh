@@ -671,6 +671,7 @@ const P1 = {
         const setCd = cd => {
           c.chosenKey = cd.s; c.chosen = cd.v;
           c.yunmu = cd.yunmu || cd.ym || ""; c.she = cd.she || "";
+          c.tone = cd.tone || segToneOf(cd.s);
         };
         if (j.candidates.length && j.status !== "missing")
           setCd(j.candidates[0]);
@@ -690,30 +691,29 @@ const P1 = {
       items.forEach(c => {
         if (c.status !== "poly" || c.fixed) return;
         const others = items.filter(x => x !== c && x.chosenKey);
-        const cnt = {}, rcnt = {}, scnt = {};
+        const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
         others.forEach(x => {
           cnt[x.chosen] = (cnt[x.chosen] || 0) + 1;
           if (x.yunmu) rcnt[x.yunmu] = (rcnt[x.yunmu] || 0) + 1;
           if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1;
+          if (x.tone) tcnt[x.tone] = (tcnt[x.tone] || 0) + 1;
         });
+        const cp = this.commonReading(c.ch);
+        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
         let best = null, bs = -1;
         c.candidates.forEach(cd => {
-          const ally = this.SHE_ALLY[cd.she] || {};
-          let aScore = 0;
-          Object.keys(ally).forEach(k => { aScore += (scnt[k] || 0) * ally[k]; });
-          const s = (cnt[cd.v] || 0) * 100 +
-            (rcnt[cd.yunmu] || 0) * 5 +
-            (scnt[cd.she] || 0) * 3 + aScore;
+          const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
+            cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
           if (s > bs){ bs = s; best = cd; }
         });
         if (best && bs <= 0){
-          const cp = this.commonReading(c.ch);
           const cc = c.candidates.find(x => x.s === cp);
           if (cc) best = cc;
         }
         if (best){
           c.chosenKey = best.s; c.chosen = best.v;
           c.yunmu = best.yunmu || best.ym || ""; c.she = best.she || "";
+          c.tone = best.tone || segToneOf(best.s);
         }
       });
       const out = items.map(c => c.ch +
@@ -799,12 +799,12 @@ const P1 = {
       const cd = c.candidates.find(x => x.s === c.chosenKey) || c.candidates[0] || null;
       c.yunmu = cd ? (cd.yunmu || cd.ym || "") : "";
       c.she = cd ? (cd.she || "") : "";
+      c.tone = cd ? (cd.tone || segToneOf(cd.s)) : "";
     }));
 
-    /* 多音字默认值倾向（v9b，针对所有多音字）：
-       主分 = 候选判定值的段内支持数（×100）
-       + 候选韵母的段内支持数（×5）
-       + 候选所摄的段内支持数（×3）——三级全部按支持数加权。 */
+    /* 多音字默认值倾向：主分先保整段同声同摄（判定值 ×100 ＋ 韵母 ×5 ＋
+       摄 ×3 ＋ 互认摄），同分先比常见音（+0.6）再比段内主流声调（+0.2）——规则集中在
+       utils.js 的 segScoreOf/segToneMain，页1/页2/页3 同一套。 */
     results.forEach(r => {
       r.chars.forEach(c => {
         if (c.status !== "poly") return;
@@ -820,21 +820,19 @@ const P1 = {
         others.forEach(x => { cnt[x.chosen] = (cnt[x.chosen] || 0) + 1; });
         const rcnt = {};
         others.forEach(x => { if (x.yunmu) rcnt[x.yunmu] = (rcnt[x.yunmu] || 0) + 1; });
-        const scnt = {};
+        const scnt = {}, tcnt = {};
         others.forEach(x => { if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1; });
+        others.forEach(x => { if (x.tone) tcnt[x.tone] = (tcnt[x.tone] || 0) + 1; });
+        const cp = this.commonReading(c.ch);
+        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
         let best = null, bs = -1;
         c.candidates.forEach(cd => {
-          /* v10：互认摄支持数——江宕/梗曾 ×2，止蟹/遇流效/果假 ×1 */
-          const ally = this.SHE_ALLY[cd.she] || {};
-          let aScore = 0;
-          Object.keys(ally).forEach(k => { aScore += (scnt[k] || 0) * ally[k]; });
-          const s = (cnt[cd.v] || 0) * 100 +
-            (rcnt[cd.yunmu] || 0) * 5 +
-            (scnt[cd.she] || 0) * 3 + aScore;
+          /* 互认摄支持数（江宕/梗曾 ×2，止蟹/遇流效/果假 ×1）在 segScoreOf 里算 */
+          const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
+            cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
           if (s > bs){ bs = s; best = cd; }
         });
         if (best && bs <= 0){
-          const cp = this.commonReading(c.ch);
           const cc = c.candidates.find(x => x.s === cp);
           if (cc) best = cc;
         }

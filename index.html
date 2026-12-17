@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>古汉语押韵分析平台</title>
 <link rel="stylesheet" href="css/style.css">
+<link rel="preload" href="data/data-bundle.js" as="script">
+<script>
+/* 画首页之前先定环境：线上版直接显示内置快照，不再闪出本机版的「更新数据」入口 */
+(function(){
+  var isLocal = location.protocol === "file:" ||
+    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  document.documentElement.dataset.env = isLocal ? "local" : "online";
+})();
+</script>
 </head>
 <body>
 
@@ -21,15 +30,19 @@
 
 <div id="boot-screen">
   <div class="boot-panel">
-    <h3>古汉语押韵分析平台 <span class="tag tag-plan">使用前请先更新数据</span></h3>
-    <div id="boot-status" class="mount-note">正在检查数据…</div>
+    <h3>古汉语押韵分析平台 <span class="tag tag-plan only-local">使用前请先更新数据</span><span class="tag tag-plan only-online">内置数据快照 · 打开即用</span></h3>
+    <div id="boot-status" class="mount-note"><span class="only-local">正在检查数据…</span><span class="only-online">正在载入内置数据…</span></div>
     <div style="margin-top:12px">
       <button id="boot-last" class="btn-primary boot-row">进入上次打开的位置</button>
       <button class="boot-row" data-boot-page="p1">分析韵段押韵（第 1 页）</button>
       <button class="boot-row" data-boot-page="p5">查询音韵地位与拟音（第 5 页）</button>
       <button class="boot-row" data-boot-page="p6">写韵文查同韵字（第 6 页）</button>
     </div>
-    <div class="btn-row" style="margin-top:10px">
+    <details id="boot-detail" class="only-online">
+      <summary id="boot-detail-sum">数据表明细</summary>
+      <div id="boot-tables" class="mount-note"></div>
+    </details>
+    <div class="btn-row only-local" style="margin-top:10px">
       <button id="boot-update" class="btn-primary">更新数据</button>
     </div>
   </div>
@@ -45,7 +58,7 @@
   制作使用模型：Deepseek-V4.1-Flash系列、Qwen-3.8-Flash、Minimax-M3.1-Flash、GLM-5.3-Flash。<br>
   预设拟音：
   <div class="tbl-wrap"><table>
-    <thead><tr><th>拟音名（暂定）</th><th>大致参考时期（边界模糊，请按需选择）</th><th>参考</th></tr></thead>
+    <thead><tr><th>拟音名</th><th>大致参考时期（边界模糊，请按需选择）</th><th>参考</th></tr></thead>
     <tbody>
       <tr><td>上古</td><td>待定</td><td>Nulll 的 PBOC（部分写法有改动）</td></tr>
       <tr><td>战汉</td><td>待定</td><td>待定</td></tr>
@@ -61,7 +74,7 @@
       <tr><td>明清诸拟音、泛方言祖语拟音</td><td>待定</td><td>待定</td></tr>
     </tbody>
   </table></div>
-  各时代读音将来填入判定表拟音列后，各页分析即可按所选时代读音展开。
+  中古五期（切韵、盛唐、韵图、北宋、金蒙）拟音已录入数据表，各页分析按所选时代展开；其余时代为后续规划，尚未录入。
 </footer>
 
 <div id="toast-box"></div>
@@ -72,15 +85,15 @@
      js/core/datahub.js  数据中枢（CSV 热更新接收端）
      js/pages/p1.js      页1 · 韵段提取与转换
      js/pages/p2.js      页2 · 韵脚力导向图
-     js/pages/p3.js      页3 · 中古韵分析（预留）
+     js/pages/p3.js      页3 · 中古韵分析（已开发）
      js/pages/p4.js      页4 · 押韵分析（超切）（预留）
-     js/pages/p5.js      页5 · 辅助查询（预留）
-     js/pages/p6.js      页6 · 押韵助手（预留）
+     js/pages/p5.js      页5 · 辅助查询（已开发）
+     js/pages/p6.js      页6 · 押韵助手（已开发）
      js/core/app.js      应用外壳·线上版（不自动更新数据，直接用内置快照打开）
      js/core/app.local.js 应用外壳·本机版（启动时更新数据，留在本地不上传）
      ============================================================ -->
 <!-- 离线数据快照：双击 index.html 打开时使用；改过 CSV 后运行 tools/build_data_bundle.py 重建 -->
-<script src="data/data-bundle.js" charset="utf-8"></script>
+<script id="bundle-script" src="data/data-bundle.js" charset="utf-8" defer></script>
 <script src="js/core/utils.js" charset="utf-8"></script>
 <script src="js/core/datahub.js" charset="utf-8"></script>
 <script src="js/pages/p1.js" charset="utf-8"></script>
@@ -101,8 +114,17 @@
     if (onerr) s.onerror = onerr;
     document.body.appendChild(s);
   }
-  if (!isLocal){ load("js/core/app.js"); return; }
-  load("js/core/app.local.js", function(){ load("js/core/app.js"); });
+  function start(){
+    if (!isLocal){ load("js/core/app.js"); return; }
+    load("js/core/app.local.js", function(){ load("js/core/app.js"); });
+  }
+  /* 快照是十几 MB 的脚本：defer 之后先画启动页，外壳等它就位再挂，免得误走逐表网络请求 */
+  var bs = document.getElementById("bundle-script");
+  if (window.__P3_DATA__ || !bs) start();
+  else {
+    bs.addEventListener("load", start, {once:true});
+    bs.addEventListener("error", start, {once:true});
+  }
 })();
 </script>
 </body>

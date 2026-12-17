@@ -93,40 +93,20 @@ async function boot(){
   const scr = document.getElementById("boot-screen");
   const status = document.getElementById("boot-status");
 
-  /* 线上版保留首页选择入口（进入上次位置 / 第1、5、6页），去掉「更新数据」 */
+  /* 线上版没有手动更新一说：入口整行摘掉，标题按内置快照说明 */
   const bu = document.getElementById("boot-update");
-  if (bu) bu.style.display = "none";
+  if (bu && bu.parentElement) bu.parentElement.remove();
+  else if (bu) bu.remove();
   const tag = scr ? scr.querySelector(".tag-plan") : null;
-  if (tag) tag.textContent = "内置数据快照";
-
-  if (status) status.textContent = "正在载入内置数据…";
-
-  /* 只解析 data/data-bundle.js，不发起任何 CSV 网络请求；只有缺表时才回退拉取 */
-  await Promise.all(BOOT_TABLES.map(async n => {
-    if (!DataHub.loadFromBundle(n)) await DataHub.load(n);
-  }));
-
-  const renderStatus = () => {
-    if (!status) return;
-    const lines = BOOT_TABLES.map(n => {
-      const d = DataHub.get(n);
-      const ok = d && d.objects && d.objects.length;
-      const extra = ok ? "（" + d.objects.length + " 行）" : (d && d.error ? "（" + d.error + "）" : "（未加载）");
-      return (ok ? "✓ " : "✗ ") + n + extra;
-    });
-    lines.push('<span class="mount-note">线上版：数据来自内置快照，不再逐表更新；选择要进入的页面即可。</span>');
-    status.innerHTML = lines.join("<br>");
-  };
-  renderStatus();
-  applySiteInfo();
-  setConn(true, "静态托管 · 内置数据快照");
+  if (tag) tag.textContent = "内置数据快照 · 打开即用";
 
   /* 上次位置：没有记忆时进第 1 页 */
   let lastId = "";
   try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
   if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
 
-  const enter = id => {
+  let ready = false, pending = "", pendingLabel = "";
+  const go = id => {
     if (scr) scr.remove();
     const h = "#/" + id;
     if ((location.hash || "") !== h){
@@ -135,11 +115,52 @@ async function boot(){
     }
     App.route();
   };
-
+  const enter = (id, label) => {
+    if (ready) return go(id);
+    /* 数据还在解析：先记下选择，解析完自动进去，不让按钮点了没反应 */
+    pending = id; pendingLabel = label || id;
+    paint("已选择「" + pendingLabel + "」，数据载入完成后自动进入。");
+  };
   const bl = document.getElementById("boot-last");
-  if (bl) bl.onclick = () => enter(lastId);
+  if (bl) bl.onclick = () => enter(lastId, "上次打开的位置");
   document.querySelectorAll("[data-boot-page]").forEach(b =>
-    b.onclick = () => enter(b.dataset.bootPage));
+    b.onclick = () => enter(b.dataset.bootPage, b.textContent.trim()));
+
+  /* 只解析 data/data-bundle.js，不发起 CSV 网络请求；只有缺表时才回退拉取 */
+  function paint(extra){
+    const done = BOOT_TABLES.filter(n => {
+      const d = DataHub.get(n); return d && d.objects && d.objects.length; }).length;
+    const tabs = document.getElementById("boot-tables");
+    if (tabs) tabs.innerHTML = BOOT_TABLES.map(n => {
+      const d = DataHub.get(n);
+      const ok = d && d.objects && d.objects.length;
+      const note = ok ? "（" + d.objects.length + " 行）"
+                      : (d && d.error ? "（" + d.error + "）" : "（待载入）");
+      return (ok ? "✓ " : "· ") + esc(n) + note;
+    }).join("<br>");
+    const sum = document.getElementById("boot-detail-sum");
+    if (sum) sum.textContent = "数据表明细（" + done + " / " + BOOT_TABLES.length + " 张表）";
+    if (!status) return;
+    if (done < BOOT_TABLES.length)
+      status.textContent = "正在载入内置数据 " + done + " / " + BOOT_TABLES.length +
+        " 张表" + (extra ? "——" + extra : "，可直接点页面，载入完成后自动进入。");
+    else if (extra) status.textContent = extra;
+    else status.innerHTML = "数据已就位（内置快照，共 " + BOOT_TABLES.length +
+      ' 张表）。<span class="mount-note">线上版不逐表更新，选择要进入的页面即可。</span>';
+  }
+  paint();
+
+  for (const n of BOOT_TABLES){
+    if (!DataHub.loadFromBundle(n)) await DataHub.load(n);
+    paint();
+    /* 每张表之后让出一帧，十几 MB 的解析过程看得见在走 */
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  }
+
+  applySiteInfo();
+  setConn(true, "静态托管 · 内置数据快照");
+  ready = true;
+  if (pending) go(pending); else paint();
 }
 
 if (document.readyState === "loading"){

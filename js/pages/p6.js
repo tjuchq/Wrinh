@@ -35,7 +35,7 @@ const P6 = {
     rows: null,
     toneMode: "strict",  // strict=不同声调不相押 | shangqu=仅上去通押 | shu=平上去通押
     freqClass: "very",   // 默认极常用（与页5一致）
-    sortMode: "w",       // w|total|mu|ym_mu（后两种为「列开」分组显示）
+    sortMode: "w",       // w|total|mu|muIpa|ym_mu|ym_muIpa（后四种为「列开」分组显示）
     mixAll: false,       // 三类混排：同韵+邻韵+自选合并为一个列表
     ruTong: true,        // 入声韵尾通押模式（北宋，默认勾选；去掉后按普通邻韵组）
     useWei: false,       // 使用微韵（切韵：韵脚为脂韵舌齿音合口时可选；同韵只留该类、邻韵改 ɨj）
@@ -348,12 +348,15 @@ const P6 = {
     return this.allYms().filter(y => !ban.has(y) && this.codaCls(y) === coda);
   },
 
-  /* 字频分级与排序：口径/阈值与页5共用（P5.FREQ_CLASSES）；本页只给四种排序 */
+  /* 字频分级与排序：口径/阈值与页5共用（P5.FREQ_CLASSES）；
+     列开四种：切韵＝按判定表「母/韻+等」的字，拟音＝按当前时代拟音的声母/韵母（IPA） */
   SORTS: [
     ["w", "按诗文库字频"],
     ["total", "按总字频"],
-    ["mu", "按声母列开"],
-    ["ym_mu", "按韵母+声母列开"]
+    ["mu", "按切韵声母列开"],
+    ["muIpa", "按拟音声母列开"],
+    ["ym_mu", "按切韵韵母+声母列开"],
+    ["ym_muIpa", "按拟音韵母+声母列开"]
   ],
   freqMap(){
     if (this._freqMap && this._freqMap.size) return this._freqMap;
@@ -394,18 +397,43 @@ const P6 = {
     const muIdx = v => { const i = MU.indexOf(v); return i < 0 ? 9999 : i; };
     const yunIdx = x => [YUN.indexOf(x.yun) < 0 ? 9999 : YUN.indexOf(x.yun),
                          DENG.indexOf(x.deng) < 0 ? 9999 : DENG.indexOf(x.deng)];
+    /* 拟音列开：声母顺序按三十六母序折算（同一 IPA 并入最前者），韵母顺序按本时代固定韵母序 */
+    const smRankMap = this.ipaSmRank(out);
+    const smIdx = x => { const k = this.ipaSmOf(x); return smRankMap.has(k) ? smRankMap.get(k) : 9999; };
+    const ord = this.eraOrder();
+    const ymIpaIdx = x => { const i = ord.indexOf(this.baseYmOf(this.ipaYmOf(x))); return i < 0 ? 9999 : i; };
+    const byFreq = (a, b) => fw(b.ch) - fw(a.ch) || ft(b.ch) - ft(a.ch);
     const mode = this.state.sortMode;
-    if (mode === "w") out.sort((a, b) => fw(b.ch) - fw(a.ch) || ft(b.ch) - ft(a.ch));
+    if (mode === "w") out.sort(byFreq);
     else if (mode === "total") out.sort((a, b) => ft(b.ch) - ft(a.ch) || fw(b.ch) - fw(a.ch));
-    else if (mode === "mu")
-      out.sort((a, b) => muIdx(a.mu) - muIdx(b.mu) ||
-        fw(b.ch) - fw(a.ch) || ft(b.ch) - ft(a.ch));
+    else if (mode === "mu") out.sort((a, b) => muIdx(a.mu) - muIdx(b.mu) || byFreq(a, b));
+    else if (mode === "muIpa") out.sort((a, b) => smIdx(a) - smIdx(b) || byFreq(a, b));
+    else if (mode === "ym_muIpa")
+      out.sort((a, b) => ymIpaIdx(a) - ymIpaIdx(b) || smIdx(a) - smIdx(b) || byFreq(a, b));
     else out.sort((a, b) => {
       const ya = yunIdx(a), yb = yunIdx(b);
-      return ya[0] - yb[0] || ya[1] - yb[1] ||
-        muIdx(a.mu) - muIdx(b.mu) || fw(b.ch) - fw(a.ch) || ft(b.ch) - ft(a.ch);
+      return ya[0] - yb[0] || ya[1] - yb[1] || muIdx(a.mu) - muIdx(b.mu) || byFreq(a, b);
     });
     return out;
+  },
+
+  /* 列开用的拟音键：声母＝当前时代拟音声母；韵母＝当前时代拟音韵母（两读取前者，去括号注） */
+  ipaSmOf(x){ return (x && x.sm) || "（无）"; },
+  ipaYmOf(x){
+    const v = String((x && x.ymv) || "").split(" / ")[0].replace(/（[^）]*）/g, "").trim();
+    return v || "（无）";
+  },
+  /* IPA 声母 → 三十六母序里的最前位次（同一 IPA 覆盖多个母时并到一处） */
+  ipaSmRank(rows){
+    const MU = (typeof P5 !== "undefined" && P5.MU_ORDER) ? P5.MU_ORDER : [];
+    const m = new Map();
+    (rows || []).forEach(x => {
+      const k = this.ipaSmOf(x);
+      const i = MU.indexOf(x.mu);
+      const v = i < 0 ? 9999 : i;
+      if (!m.has(k) || m.get(k) > v) m.set(k, v);
+    });
+    return m;
   },
 
   /* 多音字集合（判定表里同一字多条读音）；数据未就绪时不缓存 */
@@ -440,45 +468,63 @@ const P6 = {
       (mark ? ' title="' + tip + '"' : "") + ">" + esc(ch) + "</span>";
   },
 
-  /* 渲染字表：前两种平铺；后两种「列开」——声母用深红标题，韵母+声母两级 */
+  /* 渲染字表：字频两种平铺；「列开」声母一层、韵母+声母两层
+     （切韵列开的标题是判定表的母/韵字，拟音列开是当前时代 IPA，标题走衬线字体） */
   renderList(list){
     const show = this.viewList(list);
     if (!show.length) return '<div class="mount-note">（无）</div>';
     const mode = this.state.sortMode;
     if (mode === "w" || mode === "total")
       return '<div class="yg-wrap">' + show.map(x => this.chipHtml(x.ch)).join("") + "</div>";
+    const ipa = (mode === "muIpa" || mode === "ym_muIpa");
     const MU = P5.MU_ORDER;
     const muRank = v => { const i = MU.indexOf(v); return i < 0 ? 9999 : i; };
-    const groupByMu = arr => {
+    const smRank = ipa ? this.ipaSmRank(show) : null;
+    const smKey = x => ipa ? this.ipaSmOf(x) : (x.mu || "（无）");
+    const smOrd = k => ipa ? (smRank.has(k) ? smRank.get(k) : 9999) : muRank(k);
+    const groupBySm = arr => {
       const gs = new Map();
       arr.forEach(x => {
-        const k = x.mu || "（无）";
+        const k = smKey(x);
         if (!gs.has(k)) gs.set(k, []);
         gs.get(k).push(x);
       });
-      return [...gs.keys()].sort((a, b) => muRank(a) - muRank(b)).map(k =>
-        '<div class="p6-grp"><span class="p6-grh">' + esc(k) + "</span>" +
+      return [...gs.keys()].sort((a, b) => smOrd(a) - smOrd(b) ||
+        String(a).localeCompare(String(b), "zh")).map(k =>
+        '<div class="p6-grp"><span class="p6-grh' + (ipa ? " yin" : "") + '">' + esc(k) + "</span>" +
         '<div class="yg-wrap">' + gs.get(k).map(x => this.chipHtml(x.ch)).join("") + "</div></div>").join("");
     };
-    if (mode === "mu") return groupByMu(show);
+    if (mode === "mu" || mode === "muIpa") return groupBySm(show);
     const YUN = P5.YUN_ORDER;
+    const ord = this.eraOrder();
     const groups = new Map();
     show.forEach(x => {
-      const y = x.yun || "（无）";
-      const key = (P5.NORM_YM_DENG && P5.NORM_YM_DENG[y]) ? y + (x.deng || "") : y;
+      let key;
+      if (ipa) key = this.ipaYmOf(x);
+      else {
+        const y = x.yun || "（无）";
+        key = (P5.NORM_YM_DENG && P5.NORM_YM_DENG[y]) ? y + (x.deng || "") : y;
+      }
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(x);
     });
+    const ymOrd = k => {
+      if (ipa) { const i = ord.indexOf(this.baseYmOf(k)); return i < 0 ? 9999 : i; }
+      const i = YUN.indexOf(k.replace(/[一二三四]$/, ""));
+      return i < 0 ? 9999 : i;
+    };
     const order = [...groups.keys()].sort((a, b) => {
-      const ya = a.replace(/[一二三四]$/, ""), yb = b.replace(/[一二三四]$/, "");
-      const ia = YUN.indexOf(ya), ib = YUN.indexOf(yb);
-      if (ia !== ib) return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
-      const da = P5.DENG_ORDER.indexOf(a.slice(-1)), db = P5.DENG_ORDER.indexOf(b.slice(-1));
-      return (da < 0 ? 9 : da) - (db < 0 ? 9 : db) || a.localeCompare(b, "zh");
+      const ra = ymOrd(a), rb = ymOrd(b);
+      if (ra !== rb) return ra - rb;
+      if (!ipa) {
+        const da = P5.DENG_ORDER.indexOf(a.slice(-1)), db = P5.DENG_ORDER.indexOf(b.slice(-1));
+        if ((da < 0 ? 9 : da) !== (db < 0 ? 9 : db)) return (da < 0 ? 9 : da) - (db < 0 ? 9 : db);
+      }
+      return String(a).localeCompare(String(b), "zh");
     });
     return order.map(k =>
-      '<div class="p6-grp1"><div class="p6-grh1">' + esc(k) + "</div>" +
-      groupByMu(groups.get(k)) + "</div>").join("");
+      '<div class="p6-grp1"><div class="p6-grh1' + (ipa ? " yin" : "") + '">' + esc(k) + "</div>" +
+      groupBySm(groups.get(k)) + "</div>").join("");
   },
 
   /* 声调通押：strict 同调 | shangqu 上去通押 | shu 平上去通押（入声独立） */
@@ -559,6 +605,11 @@ const P6 = {
     }), 0);
   },
 
+  /* 结果行：字 + 读音标识 + 切韵母/韵/等 + 当前时代拟音的声母/韵母（供「列开」分组） */
+  rowOf(ch, o, eraNow){
+    return { ch, mark: this.markOf(o), mu: o["母"] || "", yun: o["韻"] || "", deng: o["等"] || "",
+             sm: this.eraVal(ch, o, eraNow, "sm"), ymv: this.eraVal(ch, o, eraNow, "ym") };
+  },
   collectByYm(ym, toneCk){
     const map = this.judge();
     const eraNow = this.state.era || "切韵";
@@ -566,8 +617,7 @@ const P6 = {
     map.forEach((rows, ch) => {
       rows.forEach(o => {
         if (this.eraYmList(ch, o, eraNow).indexOf(ym) >= 0 && (!toneCk || toneCk(o)))
-          out.push({ ch, mark: this.markOf(o),
-                     mu: o["母"] || "", yun: o["韻"] || "", deng: o["等"] || "" });
+          out.push(this.rowOf(ch, o, eraNow));
       });
     });
     /* 同字同标识去重 */
@@ -589,8 +639,7 @@ const P6 = {
       rows.forEach(o => {
         if (this.eraYmList(ch, o, eraNow).some(y => this.baseYmOf(y) === baseYm) &&
             (!toneCk || toneCk(o)))
-          out.push({ ch, mark: this.markOf(o), mu: o["母"] || "",
-                     yun: o["韻"] || "", deng: o["等"] || "" });
+          out.push(this.rowOf(ch, o, eraNow));
       });
     });
     const seen = new Set();
@@ -609,12 +658,12 @@ const P6 = {
   },
   collectByZhui(toneCk){
     const map = this.judge();
+    const eraNow = this.state.era || "切韵";
     const out = [];
     map.forEach((rows, ch) => {
       rows.forEach(o => {
         if (this.isZhui(o) && (!toneCk || toneCk(o)))
-          out.push({ ch, mark: this.markOf(o), mu: o["母"] || "",
-                     yun: o["韻"] || "", deng: o["等"] || "" });
+          out.push(this.rowOf(ch, o, eraNow));
       });
     });
     const seen = new Set();
@@ -721,8 +770,7 @@ const P6 = {
       map.forEach((rows, c2) => rows.forEach(o => {
         if (this.eraYmList(c2, o, eraNow).indexOf(ym) >= 0 &&
             this.toneOk(o["聲"], baseTone))
-          custom.push({ ch: c2, ym, mark: this.markOf(o),
-                      mu: o["母"] || "", yun: o["韻"] || "", deng: o["等"] || "" });
+          custom.push(Object.assign(this.rowOf(c2, o, eraNow), { ym }));
       }));
     });
     const seen = new Set();
@@ -749,7 +797,8 @@ const P6 = {
     if (!o || ["切韵", "盛唐", "韵图", "北宋", "金蒙"].indexOf(era) < 0) return "";
     const y = this.yinIdx().get(ch + "|" + (o["音韻地位"] || ""));
     if (!y) return "";
-    let v = y[era + (kind === "yin" ? "拟音" : "韵母")] || "";
+    let v = y[era + (kind === "yin" ? "拟音" : (kind === "sm" ? "声母" : "韵母"))] || "";
+    if (kind === "sm") return v.replace(/[˥˦˧˨˩]+/g, "");
     if (kind !== "yin"){
       v = v.replace(/[˥˦˧˨˩]+/g, "");
       if (era === "切韵") v = v.replace(/[ʔh]$/, "");
@@ -944,7 +993,7 @@ const P6 = {
           linBtns;
       } else {
         linRows = '<div class="mount-note">「' + esc(this.state.era || "当前时代") +
-          "」的默认邻韵表尚未设置——这是接口占位，设置后在此列出邻韵字。</div>" + linBtns;
+          "」还没有内置默认邻韵组（已备：切韵、盛唐、韵图、北宋、金蒙）。</div>" + linBtns;
       }
       const linSection = lgNow ? linRows + this.renderList(r.lin) : linRows;
       const ymPickRow = ymsAvail.map(y =>
@@ -1144,11 +1193,11 @@ registerPage({
   title: "押韵助手",
   tag: { text: "已开发", cls: "tag-ok" },
   desc: "1. 给出<b>一个韵脚字</b>（只允许一个字；内置简→繁），选择拟音时代，列出与它可押韵的字，分三档：" +
-    "① <b>同韵（严格）</b>：与韵脚在所拟音时代里韵母相同（不含声调，声调另由下方口径限制；" +
-    "② <b>邻韵（时代默认）</b>：按邻韵组列出同组其他韵部的字（邻韵组可勾选，支持一键全选）；" +
+    "① <b>同韵（严格）</b>：与韵脚在所拟音时代里韵母相同（不含声调，声调另由下方口径限制）；" +
+    "② <b>邻韵（时代默认）</b>：每个时代内置一组默认邻韵，按邻韵组列出同组其他韵部的字，可勾选要用哪些组；" +
     "③ <b>自选习惯</b>：从韵母清单里勾选若干韵母，按当前声调口径列出这些韵母的字，只列与本韵同尾类（鼻尾/入声尾/无尾）的韵母。<br>" +
     "2. 声调可选：不同声调不相押（默认）/ 仅上去通押（北宋/金蒙） / 平上去通押（入声独立）。<br>" +
-    "3. 字频分级与页5一致（极常用/较常用/一般/全部）；排序四种：按诗文库字频（默认）/按总字频/按声母列开/按韵母+声母列开。<br>" +
+    "3. 字频分级与页5一致（极常用/较常用/一般/全部）；排序六种：按诗文库字频（默认）/按总字频/按切韵声母列开/按拟音声母列开/按切韵韵母+声母列开/按拟音韵母+声母列开。<br>" +
     "结果可导出 TXT。本页只读数据，不写入任何数据文件。",
   deps: ["中古韵字判定表.csv", "中古音韵地位表.csv", "异体字表.csv", "简繁词组.csv",
          "生僻字表.csv", "广韵释义表.csv", "中古拟音表.csv"],

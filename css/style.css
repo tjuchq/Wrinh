@@ -199,6 +199,11 @@ input[type="number"]{font-size:16px}
 .boot-panel h3{margin:0 0 10px;font-size:20px;font-family:var(--serif)}
 .boot-panel #boot-status{line-height:1.9;font-size:15px}
 .boot-row{display:block;width:100%;margin:6px 0;text-align:center}
+#boot-detail{margin-top:12px;font-size:14px}
+#boot-detail summary{cursor:pointer;color:var(--muted)}
+#boot-tables{line-height:1.8;margin-top:6px}
+html[data-env="online"] .only-local{display:none!important}
+html[data-env="local"] .only-online{display:none!important}
 .p3-catbtn{display:block;width:100%;text-align:left;margin:2px 0;padding:4px 8px;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#fffdf6;font-size:15px}
 .p3-catbtn:hover{border-color:var(--accent);color:var(--accent)}
 .p3-catlist{margin:2px 0 4px 14px}

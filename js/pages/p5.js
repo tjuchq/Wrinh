@@ -1423,7 +1423,7 @@ const P5 = {
       '<label>字频：<select id="p5-freqclass">' + fc + "</select></label>" +
       '<label style="margin-left:16px">排序方式：<select id="p5-sortmode">' + so + "</select></label>" +
       "</div>" +
-      '<div class="mount-note" style="margin:4px 0 0">分级标准（暂定，古籍库并入后校准）：' +
+      '<div class="mount-note" style="margin:4px 0 0">分级标准：' +
       note + "；全部＝不限。排序中「+」前者为第一标准，相同时按后者。</div>";
   }
 };

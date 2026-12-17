@@ -243,6 +243,59 @@ async function showGlossPopup(ch, ev, fanqie){
   }), 0);
 }
 
+/* ============================================================
+   段内多音字消歧（页1/页2/页3 共用一套规则，改这里即三处同时生效）
+   主分（整数，先保「整段同声同摄」）：
+     判定值段内支持 ×100 ＋ 韵母支持 ×5 ＋ 本摄支持 ×3 ＋ 互认摄支持
+   主分相同才看附加分（两项都小于 1，越不过任何一级主分）：
+     常见音 +0.6 —— 得分一样时先取本字的常见音
+     同调 +0.2 —— 候选声调＝段内主流声调（常见音分不出高下时才管用）
+   判定值把上/去并成一类（AQ/NQ），所以上去通押段里上、去两读主分相同，
+   由常见音在两读之间定夺——否则「處/去」这类字会被排在前面那条罕用上声吃掉。
+   ============================================================ */
+function segToneOf(s){
+  const t = String(s || "").trim().slice(-1);
+  return "平上去入".indexOf(t) >= 0 ? t : "";
+}
+
+/* 段内主流声调；上去通押、或声调支持各半时返回空（＝不按声调加分） */
+function segToneMain(tcnt){
+  const n = tcnt || {};
+  if (n.上 && n.去 && !n.平 && !n.入) return "";
+  const ks = Object.keys(n).filter(k => n[k] > 0)
+    .sort((a, b) => (n[b] - n[a]) || ("平上去入".indexOf(a) - "平上去入".indexOf(b)));
+  if (!ks.length) return "";
+  if (ks.length > 1 && n[ks[0]] === n[ks[1]]) return "";
+  return ks[0];
+}
+
+/* 单个候选在本段内的得分；ctx = { cnt, rcnt, scnt, tone } */
+function segScoreOf(v, yunmu, she, tone, common, ctx){
+  const cnt = ctx.cnt || {}, rcnt = ctx.rcnt || {}, scnt = ctx.scnt || {};
+  const allyMap = (typeof P1 !== "undefined" && P1.SHE_ALLY) ? P1.SHE_ALLY
+    : ((typeof P3_SHE_ALLY !== "undefined") ? P3_SHE_ALLY : {});
+  const ally = allyMap[she] || {};
+  let a = 0;
+  Object.keys(ally).forEach(k => { a += (scnt[k] || 0) * ally[k]; });
+  const base = (cnt[v] || 0) * 100 + (rcnt[yunmu] || 0) * 5 + (scnt[she] || 0) * 3 + a;
+  let s = base;
+  if (common) s += 0.6;
+  if (ctx.tone && tone === ctx.tone) s += 0.2;
+  return s;
+}
+
+/* 弹窗按视口定位（配合 position:fixed + document.body）：
+   容器有 overflow:hidden 时，绝对定位的弹窗会被裁切，故一律挂到 body 上算坐标。 */
+function placePopAt(pop, ev){
+  pop.style.display = "";
+  const w = pop.offsetWidth || 300;
+  const h = Math.min(pop.offsetHeight || 200, window.innerHeight * 0.8);
+  pop.style.left = Math.max(8, Math.min(((ev && ev.clientX) || 200) + 6,
+    window.innerWidth - (w + 12))) + "px";
+  pop.style.top = Math.max(8, Math.min(((ev && ev.clientY) || 120) + 6,
+    window.innerHeight - (h + 12))) + "px";
+}
+
 /* 触屏判定：平板「桌面模式」也报 maxTouchPoints，故不依赖 ontouchstart */
 function isTouchDevice(){
   return (typeof matchMedia === "function" && matchMedia("(hover:none)").matches) ||

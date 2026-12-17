@@ -252,8 +252,8 @@ const P2Graph = {
     return this.buildFromSegs(segs);
   },
 
-  /* 跟韵段（与页1 同一算法）：无读音标识的多音字按段内环境打分—— */
-  /* 候选判定值支持×100 + 韵母支持×5 + 本摄支持×3 + 互认摄支持（江宕/梗曾×2，止蟹/遇流效/果假×1） */
+  /* 跟韵段（与页1 同一算法）：无读音标识的多音字按段内环境打分——
+     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2）（utils.segScoreOf） */
   applySegContext(segs){
     if (typeof P1 === "undefined" || !P1.judgeChar) return;
     segs.forEach(seg => {
@@ -288,32 +288,34 @@ const P2Graph = {
         }
         return { it, cands, chosen: cands[0] || null, fixed: false };
       });
-      const cnt = {}, rcnt = {}, scnt = {};
+      const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
       info.forEach(x => {
         const c = x.chosen; if (!c) return;
         if (c.v) cnt[c.v] = (cnt[c.v] || 0) + 1;
         if (c.yunmu) rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
         if (c.she) scnt[c.she] = (scnt[c.she] || 0) + 1;
+        const td = c.tone || segToneOf(c.s);
+        if (td) tcnt[td] = (tcnt[td] || 0) + 1;
       });
       info.forEach(x => {
         const c = x.chosen; if (!c) return;
         cnt[c.v] = Math.max(0, (cnt[c.v] || 0) - 1);
         rcnt[c.yunmu] = Math.max(0, (rcnt[c.yunmu] || 0) - 1);
         scnt[c.she] = Math.max(0, (scnt[c.she] || 0) - 1);
+        const selfTone = c.tone || segToneOf(c.s);
+        if (selfTone) tcnt[selfTone] = Math.max(0, (tcnt[selfTone] || 0) - 1);
         if (!x.fixed && x.cands.length > 1){
+          const cp = (typeof P1 !== "undefined" && P1.commonReading)
+            ? P1.commonReading(x.it.ch) : "";
+          const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
           let best = x.cands[0], bs = -1;
           x.cands.forEach(cd => {
-            const ally = (P1.SHE_ALLY && P1.SHE_ALLY[cd.she]) || {};
-            let a = 0;
-            Object.keys(ally).forEach(k => { a += (scnt[k] || 0) * ally[k]; });
-            const s = (cnt[cd.v] || 0) * 100 + (rcnt[cd.yunmu] || 0) * 5 +
-              (scnt[cd.she] || 0) * 3 + a;
+            const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
+              cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
             if (s > bs){ bs = s; best = cd; }
           });
           if (best && bs <= 0){
-            const cp = (typeof P1 !== "undefined" && P1.commonReading)
-              ? P1.commonReading(x.it.ch) : "";
-            const cc = x.cands.find(c => c.s === cp);
+            const cc = x.cands.find(c2 => c2.s === cp);
             if (cc) best = cc;
           }
           if (best) x.it.val = this.sToMark(best.s);
@@ -324,6 +326,7 @@ const P2Graph = {
         cnt[c.v] = (cnt[c.v] || 0) + 1;
         rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
         scnt[c.she] = (scnt[c.she] || 0) + 1;
+        if (selfTone) tcnt[selfTone] = (tcnt[selfTone] || 0) + 1;
       });
     });
   },
@@ -1810,9 +1813,12 @@ const P2Graph = {
       pts.delete(ev.pointerId);
       if (pts.size < 2) pinch = null;
       if (ev.type === "pointerup" && this._down && this.drag && this.drag.node){
-        /* 轻点（位移 < 4px）节点 → 改组；手机连点两下同一字 → 看所在韵段 */
+        /* 轻点（位移 < 4px）节点 → 改组；手机连点两下同一字 → 看所在韵段。
+           长按（模拟右击）已经弹出「改读音」，松手时不再叠一层改组把它盖住。 */
         const dx = ev.clientX - this._down.x, dy = ev.clientY - this._down.y;
-        if (dx * dx + dy * dy < 16){
+        const heldLong = this._down.touch && (Date.now() - this._down.t >= 450 ||
+          (this._ctxAt && Date.now() - this._ctxAt < 900));
+        if (!heldLong && dx * dx + dy * dy < 16){
           const n = this._down.node;
           const quick = this._lastTap && this._lastTap.node === n &&
                         Date.now() - this._lastTap.t < 450;
@@ -1843,13 +1849,17 @@ const P2Graph = {
     /* v10 右击节点 → 修改多音字读音（按段/全部），改后重建并回写来源 */
     cv.addEventListener("contextmenu", ev => {
       ev.preventDefault();
+      this._ctxAt = (this._down && this._down.touch) ? Date.now() : 0;
       const n = this.pick(this.toWorld(ev));
       if (n) this.showCtxMenu(n, ev);
       else this.hideCtxMenu();
     });
     document.addEventListener("click", ev => {
       const m = document.getElementById("p2-ctxmenu");
-      if (m && m.style.display !== "none" && !m.contains(ev.target)) this.hideCtxMenu();
+      if (!m || m.style.display === "none" || m.contains(ev.target)) return;
+      /* 手指离开时浏览器会补发一次 click，长按刚弹出的改读音不能被它关掉 */
+      if (this._ctxAt && Date.now() - this._ctxAt < 900) return;
+      this.hideCtxMenu();
     });
   },
 
@@ -1861,22 +1871,18 @@ const P2Graph = {
     if (typeof P1 === "undefined" || !P1.judgeMap) {
       if (typeof P1 !== "undefined") P1.buildJudge();
     }
-    const host = this.canvas.parentNode;
-    if (getComputedStyle(host).position === "static") host.style.position = "relative";
-    let menu = document.getElementById("p2-ctxmenu");
-    if (!menu){
-      menu = document.createElement("div");
-      menu.id = "p2-ctxmenu";
-      menu.style.cssText = "position:absolute;z-index:20;background:#fffdf6;" +
-        "border:1px solid #d8d2c4;border-radius:6px;padding:12px 14px;" +
-        "box-shadow:0 3px 14px rgba(0,0,0,.18);font-size:15px;line-height:1.8;min-width:280px";
-      host.appendChild(menu);
-    }
+    /* 挂在 body 上按视口定位：画布容器 overflow:hidden 会把弹窗裁掉半截 */
+    const old = document.getElementById("p2-ctxmenu");
+    if (old) old.remove();
+    const menu = document.createElement("div");
+    menu.id = "p2-ctxmenu";
+    menu.style.cssText = "position:fixed;z-index:80;background:#fffdf6;" +
+      "border:1px solid #d8d2c4;border-radius:6px;padding:12px 14px;" +
+      "box-shadow:0 3px 14px rgba(0,0,0,.18);font-size:15px;line-height:1.8;" +
+      "min-width:280px;max-width:min(560px,94vw);max-height:78vh;overflow:auto";
+    document.body.appendChild(menu);
     const j = (typeof P1 !== "undefined") ? P1.judgeChar(n.ch) : { candidates: [] };
     const cands = (j.candidates || []).filter(c => c.s);
-    const rect = host.getBoundingClientRect();
-    menu.style.left = Math.min(ev.clientX - rect.left + 8, rect.width - 320) + "px";
-    menu.style.top = Math.min(ev.clientY - rect.top + 8, rect.height - 190) + "px";
     /* 该字出现的段（含段内当前读音） */
     const segList = (this.segsData || []).map((seg, i) => {
       const hits = seg.filter(it => it.ch === n.ch);
@@ -1885,13 +1891,15 @@ const P2Graph = {
     }).filter(Boolean);
     const curSegNos = segList.filter(x =>
       segList.some(s => s.idx === x.idx)).map(x => x.no).join("、");
-    /* 读音选项：每读音按当前时代拆成拟音变体（双读字同地位两音可分别选） */
+    /* 读音选项：只有「按拟音着色」才把读音拆成拟音变体（双读字同地位两音可分别选）；
+       其余着色方案只按音韻地位改，不牵出拟音、也不报默认时代 */
+    const showYin = (this.colorMode === "yin");
     const era = this.yinEra || "切韵";
-    const curSt = this.yinStatusOf(n);
+    const curSt = showYin ? this.yinStatusOf(n) : "";
     const curPick = curSt ? this.pickStore()[n.ch + "|" + curSt + "|" + era] : undefined;
     const optRows = [];
     cands.forEach(c => {
-      const vs = this.yinVariantRaw(n.ch, c.s);
+      const vs = showYin ? this.yinVariantRaw(n.ch, c.s) : [];
       const stMatch = curSt ? c.s === curSt : (c.s === n.val || this.sToMark(c.s) === n.val);
       if (!vs.length){
         optRows.push({ v: c.s, k: null,
@@ -1930,12 +1938,13 @@ const P2Graph = {
           '<button id="p2-ctx-reset">恢复默认</button>' +
           '<button id="p2-ctx-gloss">释义</button>' +
           '<button id="p2-ctx-cancel">取消</button></div>' +
-          '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏，页3 有相同韵段时一并同步。拟音按当前时代：' + esc(era) + '。</div>'
+          '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏，页3 有相同韵段时一并同步。' +
+          (showYin ? "拟音按当前时代：" + esc(era) + "。" : "") + '</div>'
         : '<div class="mount-note">判定表未收录该字读音，也无异体可借音；请按切韵着色，在下方「未赋韵母」列表里人工赋音。' +
             (this.colorMode === "yunmugroup" ? "" : "（当前着色模式不是按切韵，列表暂不显示）") + '</div>' +
           '<div class="btn-row"><button id="p2-ctx-gloss">释义</button>' +
           '<button id="p2-ctx-cancel">关闭</button></div>');
-    menu.style.display = "";
+    placePopAt(menu, ev);
     const p2gl = menu.querySelector("#p2-ctx-gloss");
     if (p2gl) p2gl.onclick = ev => showGlossPopup(n.ch, ev);
     /* 事件 */
@@ -2010,7 +2019,7 @@ const P2Graph = {
     const old = document.getElementById("p2-grpmenu");
     if (old) old.remove();
     if (this.colorMode === "none"){
-      toast("先选择着色模式（按聚类 / 按切韵韵母组）再改组");
+      toast("先选择着色模式（按聚类 / 按切韵韵母组 / 按拟音）再改组");
       return;
     }
     let opts = [];
