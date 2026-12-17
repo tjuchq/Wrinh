@@ -38,7 +38,7 @@
 <main id="main"></main>
 
 <footer>
-  数据层目录：<code>data/</code>（直接双击 <code>index.html</code> 打开即可用；启动时先在本页「更新数据」。
+  数据层目录：<code>data/</code>（直接双击 <code>index.html</code> 打开用本机版 <code>app.local.js</code>，启动时先在本页「更新数据」；线上版 <code>app.js</code> 直接用内置快照打开）。
   改过 CSV 后请运行 <code>python tools/build_data_bundle.py</code> 重建离线快照，再刷新本页）<br>
   致谢：中古音韵地位、异体字转换数据、《廣韻》逐字释义由 <b>untPhesoca</b> 提供，上古音韵地位采用
   <b>Nulll</b> 的 PBOC 体系，韵脚提取逻辑与离合指数计算方法参考了 <b>msoeg</b> 的表格。<br>
@@ -76,7 +76,8 @@
      js/pages/p4.js      页4 · 押韵分析（超切）（预留）
      js/pages/p5.js      页5 · 辅助查询（预留）
      js/pages/p6.js      页6 · 押韵助手（预留）
-     js/core/app.js      应用外壳：路由 / 配置 / 连接状态 / 启动
+     js/core/app.js      应用外壳·线上版（不自动更新数据，直接用内置快照打开）
+     js/core/app.local.js 应用外壳·本机版（启动时更新数据，留在本地不上传）
      ============================================================ -->
 <!-- 离线数据快照：双击 index.html 打开时使用；改过 CSV 后运行 tools/build_data_bundle.py 重建 -->
 <script src="data/data-bundle.js" charset="utf-8"></script>
@@ -88,6 +89,21 @@
 <script src="js/pages/p4.js" charset="utf-8"></script>
 <script src="js/pages/p5.js" charset="utf-8"></script>
 <script src="js/pages/p6.js" charset="utf-8"></script>
-<script src="js/core/app.js" charset="utf-8"></script>
+<!-- 应用外壳二选一：线上（GitHub Pages 等）用 app.js，不自动更新数据直接打开；
+     本机（file:// 或 localhost）用 app.local.js，保留启动时更新数据与热更新 -->
+<script>
+(function(){
+  var isLocal = location.protocol === "file:" ||
+    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  function load(src, onerr){
+    var s = document.createElement("script");
+    s.src = src; s.charset = "utf-8";
+    if (onerr) s.onerror = onerr;
+    document.body.appendChild(s);
+  }
+  if (!isLocal){ load("js/core/app.js"); return; }
+  load("js/core/app.local.js", function(){ load("js/core/app.js"); });
+})();
+</script>
 </body>
 </html>

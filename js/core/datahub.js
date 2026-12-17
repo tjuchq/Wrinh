@@ -12,6 +12,25 @@ const DataHub = {
 
   url(name){ return "data/" + encodeURIComponent(name); },
 
+  /* 只用内置快照（data/data-bundle.js）加载，不发网络请求；找不到该表返回 null。
+     线上版（js/core/app.js）启动时用，避免 http 模式下再拉一遍十几 MB 的 CSV。 */
+  loadFromBundle(name){
+    const bundleText = (window.__P3_DATA__ &&
+      Object.prototype.hasOwnProperty.call(window.__P3_DATA__, name))
+      ? window.__P3_DATA__[name] : null;
+    if (bundleText == null) return null;
+    try{
+      const rows = parseCSV(bundleText);
+      this.store[name] = { rows, objects: toObjects(rows),
+                           updatedAt: new Date(), error: null, cached: true };
+    }catch(e){
+      this.store[name] = { rows: [], objects: [], updatedAt: null,
+                           error: "内置数据解析失败：" + e.message };
+    }
+    this.notify(name);
+    return this.store[name];
+  },
+
   async load(name){
     /* 内置快照（data/data-bundle.js）：双击 index.html 打开（file://）或 fetch 失败时使用 */
     const bundleText = (window.__P3_DATA__ &&

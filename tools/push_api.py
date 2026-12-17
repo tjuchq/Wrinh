@@ -1,30 +1,29 @@
-"""用 GitHub Git Data API 把本地 HEAD 推到远端（git push 走不通 / 历史分叉时的兜底）
+"""用 GitHub Git Data API 比对并推送本地 HEAD（本机 git 连 github.com 不通 / 历史分叉时用）
 
 用法：
-    python tools/push_api.py [项目路径] [--align]
+    python tools/push_api.py [项目路径] --status     # 只查：远端 tree vs 本地 HEAD tree + 未提交改动
+    python tools/push_api.py [项目路径] --align      # 推送并复核（--align 为兼容旧调用保留）
     python tools/push_api.py [项目路径] --list status|diff
 
-抄自三百首项目同名脚本（tjuchq/GF300 在用）。2026-12-15 移植到押韵项目时改四处：
-  1. 仓库换成 tjuchq/Wrinh，根目录可用环境变量 YAYUN_ROOT 覆盖；
-  2. 走网络的 git 命令统一加 -c credential.interactive=false —— 这台机器上 GCM 一旦
-     尝试交互就挂住，加了它直接吃凭据管理器里那份 PAT；
-  3. 凭据仍优先 git credential-manager get（git credential fill 会挂）；
-  4. 对齐走 git fetch（同样要带 credential.interactive=false），线上内容一致时把本地
-     main 软重置到线上提交，之后 git push 又是快进。
+与旧版的区别（2026-12-17 重写）：
+  1. 状态判断、推送后核对全部以 GitHub API 返回的**远端 tree** 为准，不再依赖本地
+     origin/main 引用。本机 git fetch 时通时不通，旧版 fetch 失败时 origin/main 停在
+     旧提交，BAT 就会一直误报「与线上有差异，请再运行一次」。
+  2. BAT 不再尝试 git push（直连 github.com 约 40 秒后 TLS 失败），直接走 API。
+  3. 推送后再 GET 一次 ref 复核 remote tree，不一致直接报错。
+  4. --status 退出码：0 = 已一致且工作区干净；2 = 需要同步；1 = 出错。
 
-与旧版的区别（2026-11-15 重写）：
-  1. 上传的是 **git 对象里的字节**（`git cat-file blob <sha>`），不是工作区文件。
-     旧版直接读工作区，CRLF 被打包进远端，导致远端 tree 与本地永远差一个换行，
-     `git diff origin/main HEAD` 显示"每个文件全改"。
-  2. 用 `git ls-tree -r HEAD` 生成**完整 tree**（不再基于远端 tree 打补丁），
-     远端多出来的旧文件会自动消失。
-  3. 远端已有同 sha 的 blob 直接复用，不重复上传；内容一致时 tree 也会一致，
-     本地历史可安全对齐回远端。
+其余沿用 2026-11-15 的规则：
+  - 上传 git 对象字节（`git cat-file blob <sha>`），不是工作区文件；
+  - 用 `git ls-tree -r HEAD` 生成完整 tree（不带 base_tree，远端多余文件自动消失）；
+  - 远端已有同 sha 的 blob 直接复用；
+  - HTTP 用 curl（urllib 的 POST 在这台机器上会被服务端回 500）。
 
-注意：HTTP 用 curl 而不是 urllib——同一台机器上 urllib 的 POST 会被服务端回 500，
-curl 正常（2026-11-04 实测）。
+注意：走网络的 git 命令统一加 -c credential.interactive=false —— 这台机器上 GCM
+一旦尝试交互就挂住，加了它直接吃凭据管理器里那份 PAT。
 """
 import subprocess, json, base64, sys, os, tempfile, time
+
 
 def _init_console():
     """把 stdout 固定成控制台代码页，避免 python 用 UTF-8 输出、cmd 按 GBK 显示成乱码"""
@@ -43,9 +42,10 @@ def _init_console():
 
 _init_console()
 
+FLAGS = [a for a in sys.argv[1:] if a.startswith('--')]
 ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
-ALIGN = '--align' in sys.argv
-ROOT = ARGS[0] if ARGS else os.environ.get('YAYUN_ROOT', r'D:\本科文件\新资料\押韵开发')
+ALIGN = '--align' in FLAGS
+ROOT = ARGS[0] if ARGS else os.environ.get('WRINH_ROOT', r'D:\本科文件\新资料\押韵开发')
 API = "https://api.github.com"
 REPO = "tjuchq/Wrinh"
 BRANCH = "main"
@@ -53,7 +53,8 @@ NO_PROMPT = ["-c", "credential.interactive=false"]
 
 
 def git(*args, binary=False):
-    r = subprocess.run(["git"] + list(args), cwd=ROOT, capture_output=True)
+    r = subprocess.run(["git"] + list(args), cwd=ROOT, capture_output=True,
+                       stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise SystemExit("git %s 失败：%s" % (" ".join(args),
                                               r.stderr.decode("utf-8", "replace")[:400]))
@@ -67,7 +68,8 @@ def cred():
     迟迟不返回，20 秒无输出），而直接调 `git credential-manager get` 立刻返回。
     所以先试后者，再回落 fill。
     """
-    for args in (["git", "credential-manager", "get"], ["git"] + NO_PROMPT + ["credential", "fill"]):
+    for args in (["git", "credential-manager", "get"],
+                 ["git"] + NO_PROMPT + ["credential", "fill"]):
         try:
             r = subprocess.run(args,
                                input="protocol=https\nhost=github.com\n\n",
@@ -133,32 +135,108 @@ def call_retry(method, path, body=None, tries=5):
     raise last
 
 
+def remote_state():
+    """返回 (commit_sha, tree_sha, 首行提交信息)，全部取 GitHub API 的实时值。"""
+    ref = call("GET", "/repos/%s/git/ref/heads/%s" % (REPO, BRANCH))
+    sha = ref["object"]["sha"]
+    commit = call("GET", "/repos/%s/git/commits/%s" % (REPO, sha))
+    msg = (commit.get("message") or "").splitlines()
+    return sha, commit["tree"]["sha"], (msg[0] if msg else "")
+
+
+def remote_blobs(tree):
+    """远端 tree 的全部 blob：path -> (sha, mode)"""
+    out = {}
+    page = call("GET", "/repos/%s/git/trees/%s?recursive=1" % (REPO, tree))
+    for e in page.get("tree", []):
+        if e["type"] == "blob":
+            out[e["path"]] = (e["sha"], e.get("mode", "100644"))
+    return out
+
+
+def local_blobs():
+    """本地 HEAD 的全部 blob：path -> (sha, mode)"""
+    raw = git("ls-tree", "-r", "-z", "HEAD", binary=True).split(b"\0")
+    out = {}
+    for rec in raw:
+        if not rec.strip():
+            continue
+        meta, path = rec.split(b"\t", 1)
+        mode, typ, sha = meta.decode().split()
+        if typ != "blob":                       # 子模块之类，跳过
+            continue
+        out[path.decode("utf-8", "replace")] = (sha, mode)
+    return out
+
+
+def diff_entries(old, new):
+    rows = []
+    for p in sorted(set(old) | set(new)):
+        if p not in old:
+            rows.append(("A", p))
+        elif p not in new:
+            rows.append(("D", p))
+        elif old[p][0] != new[p][0]:
+            rows.append(("M", p))
+    return rows
+
+
+def dirty_lines():
+    out = git("-c", "core.quotepath=false", "status", "--short")
+    return [l for l in out.splitlines() if l.strip()]
+
+
+def show_status():
+    """给 BAT 用：内容以 API 的远端 tree 为准，另列未提交改动。"""
+    head = git("rev-parse", "HEAD")
+    local_tree = git("rev-parse", "HEAD^{tree}")
+    rsha, rtree, rmsg = remote_state()
+    print("远端 %s  tree %s  「%s」" % (rsha[:8], rtree[:8], rmsg[:40]))
+    print("本地 %s  tree %s" % (head[:8], local_tree[:8]))
+    same = (rtree == local_tree)
+    print("与线上内容：" + ("一致" if same else "有差异"))
+    dirty = dirty_lines()
+    print("未提交改动：" + ("无" if not dirty else "%d 个文件" % len(dirty)))
+    if dirty:
+        print("未提交的文件：")
+        for l in dirty:
+            print("  " + l)
+    if not same:
+        print("与线上不同的文件：")
+        rows = diff_entries(remote_blobs(rtree), local_blobs())
+        for st, p in rows:
+            print("  %s %s" % (st, p))
+        if not rows:
+            print("  （无）")
+    return 0 if (same and not dirty) else 2
+
+
+def local_identity():
+    def cfg(key):
+        r = subprocess.run(["git", "config", "--get", key], cwd=ROOT, capture_output=True)
+        return r.stdout.decode("utf-8", "replace").strip()
+    name, email = cfg("user.name"), cfg("user.email")
+    if not name or not email:
+        return None
+    date = git("log", "-1", "--pretty=%cI")
+    return {"name": name, "email": email, "date": date} if date else None
+
+
 def main():
     head = git("rev-parse", "HEAD")
     msg = git("log", "-1", "--pretty=%s") or "同步"
     local_tree = git("rev-parse", "HEAD^{tree}")
 
-    ref = call("GET", "/repos/%s/git/ref/heads/%s" % (REPO, BRANCH))
-    remote_head = ref["object"]["sha"]
-    remote_tree = call("GET", "/repos/%s/git/commits/%s" % (REPO, remote_head))["tree"]["sha"]
-    print("远端 %s  tree %s" % (remote_head[:8], remote_tree[:8]))
+    rsha, rtree, rmsg = remote_state()
+    print("远端 %s  tree %s  「%s」" % (rsha[:8], rtree[:8], rmsg[:40]))
     print("本地 %s  tree %s" % (head[:8], local_tree[:8]))
 
-    if remote_tree == local_tree:
+    if rtree == local_tree:
         print("内容完全一致，无需推送。")
-        align(remote_head, local_tree)
         return 0
 
     # 远端现有文件（path -> sha），用于复用未改动的 blob
-    seen = {}
-    page = call("GET", "/repos/%s/git/trees/%s?recursive=1" % (REPO, remote_tree))
-    while True:
-        for e in page.get("tree", []):
-            if e["type"] == "blob":
-                seen[e["path"]] = e["sha"]
-        if not page.get("truncated"):
-            break
-        page = call("GET", "/repos/%s/git/trees/%s?recursive=1" % (REPO, remote_tree))
+    seen = remote_blobs(rtree)
 
     raw = git("ls-tree", "-r", "-z", "HEAD", binary=True).split(b"\0")
     tree, upload, reuse = [], 0, 0
@@ -170,7 +248,7 @@ def main():
         path = path.decode("utf-8", "replace")
         if typ != "blob":                       # 子模块之类，跳过
             continue
-        if seen.get(path) == sha:
+        if seen.get(path, (None, None))[0] == sha:
             reuse += 1
         else:
             content = git("cat-file", "blob", sha, binary=True)
@@ -185,10 +263,8 @@ def main():
     # 不带 base_tree：生成完整 tree，远端多余文件自动消失
     new_tree = call_retry("POST", "/repos/%s/git/trees" % REPO, {"tree": tree})
     print("新 tree %s（本地 %s）" % (new_tree["sha"][:8], local_tree[:8]))
-    if new_tree["sha"] != local_tree:
-        print("注意：远端生成的 tree 与本地不同（可能含子模块/特殊模式），内容按上传结果为准。")
 
-    body = {"message": msg, "tree": new_tree["sha"], "parents": [remote_head]}
+    body = {"message": msg, "tree": new_tree["sha"], "parents": [rsha]}
     who = local_identity()
     if who:
         body["author"] = who
@@ -196,59 +272,28 @@ def main():
     call_retry("PATCH", "/repos/%s/git/refs/heads/%s" % (REPO, BRANCH),
                {"sha": commit["sha"]})
     print("已推送 %s  「%s」" % (commit["sha"][:8], msg[:40]))
-    align(commit["sha"], local_tree)
+
+    # 复核：再 GET 一次 ref，确认远端 tree 就是刚建的那棵
+    rsha2, rtree2, _ = remote_state()
+    print("复核：远端 %s  tree %s" % (rsha2[:8], rtree2[:8]))
+    if rtree2 != new_tree["sha"]:
+        raise SystemExit("推送后复核失败：远端 tree %s 与新树 %s 不一致"
+                         % (rtree2[:8], new_tree["sha"][:8]))
+    if new_tree["sha"] != local_tree:
+        print("[WARN] 远端 tree 与本地 tree 编号不同（可能含子模块/特殊权限），以远端为准。")
+    print("[OK] 同步完成：远端 tree %s 与本地一致" % rtree2[:8])
     return 0
 
 
-def fetch_remote():
-    """拉回线上引用。
-
-    必须带 -c credential.interactive=false：这台机器上 git 一旦让 GCM 走交互就会挂住
-    （2026-12-15 实测 fetch 无该参数 180 秒无输出，加了秒回）。
-    """
-    try:
-        r = subprocess.run(["git"] + NO_PROMPT + ["fetch", "origin", BRANCH],
-                           cwd=ROOT, capture_output=True, timeout=180)
-    except subprocess.TimeoutExpired:
-        return False
-    return r.returncode == 0
-
-
-def local_identity():
-    def cfg(key):
-        r = subprocess.run(["git", "config", "--get", key], cwd=ROOT, capture_output=True)
-        return r.stdout.decode("utf-8", "replace").strip()
-    name, email = cfg("user.name"), cfg("user.email")
-    if not name or not email:
-        return None
-    date = git("log", "-1", "--pretty=%cI")
-    return {"name": name, "email": email, "date": date} if date else None
-
-
-def align(remote_sha, local_tree):
-    """把本地 main 与 origin-main 对齐到线上，文件内容一字不改。"""
-    if not fetch_remote():
-        print("origin/%s 引用未更新（fetch 失败），下次运行会自动重试。" % BRANCH)
-        return
-    if git("rev-parse", "HEAD") == remote_sha:
-        return
-    if git("rev-parse", "HEAD^{tree}") != git("rev-parse", "%s^{tree}" % remote_sha):
-        print("本地与线上内容仍有差异，未对齐历史。")
-        return
-    if ALIGN:
-        git("reset", "--soft", remote_sha)
-        print("本地历史已对齐到线上 %s（文件内容一字未改）" % remote_sha[:8])
-    else:
-        print("本地与线上内容一致（提交历史不同，加 --align 可对齐）")
-
-
 def show_list(kind):
-    """给 BAT 用：打印 git 的改动清单（git 吐 UTF-8，这里按控制台编码输出）"""
-    args = ["git", "diff", "--name-status", "origin/" + BRANCH, "HEAD"]
-    if kind != 'diff':
-        args = ["git", "status", "--short"]
-    out = subprocess.run(args, cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace").rstrip()
-    print(out if out.strip() else "（无）")
+    """给 BAT 用：打印改动清单（git 吐 UTF-8，这里按控制台编码输出）"""
+    if kind == 'diff':
+        rsha, rtree, _ = remote_state()
+        rows = diff_entries(remote_blobs(rtree), local_blobs())
+        print("\n".join("%s %s" % (st, p) for st, p in rows) if rows else "（无）")
+    else:
+        out = git("-c", "core.quotepath=false", "status", "--short")
+        print(out if out.strip() else "（无）")
 
 
 if __name__ == "__main__":
@@ -256,4 +301,6 @@ if __name__ == "__main__":
         i = sys.argv.index('--list')
         show_list(sys.argv[i + 1] if i + 1 < len(sys.argv) else 'status')
         sys.exit(0)
+    if '--status' in FLAGS:
+        sys.exit(show_status())
     sys.exit(main())

@@ -1,8 +1,9 @@
 "use strict";
 /* ================================================================
- * js/core/app.js —— 应用外壳
+ * js/core/app.js —— 应用外壳（线上版：不自动更新数据，直接用内置快照秒开）
  * 路由（#/p1 …）与页面容器 / 全局配置 / 服务器连接状态 / 启动。
- * boot 在所有页面模块注册完成后（DOM ready）执行。
+ * 本机（file:// 或 localhost）用 app.local.js：保留启动时更新数据与热更新。
+ * 由 index.html 按 hostname 二选一加载；app.local.js 已写入 .gitignore，不上传。
  * ================================================================ */
 
 /* ---------- 路由与页面容器 ---------- */
@@ -58,8 +59,7 @@ const App = {
       }));
     }
 
-    /* 进入页面时强制重拉依赖表，保证与磁盘一致 */
-    await Promise.all(page.deps.map(n => DataHub.load(n)));
+    /* 线上版：数据全部来自内置快照，切页不再重拉 CSV */
     page.render(sec);
   }
 };
@@ -81,7 +81,7 @@ function setConn(ok, text){
   document.getElementById("conn-text").textContent = text;
 }
 
-/* ---------- 启动：先更新数据，再进入 ---------- */
+/* ---------- 启动：线上版直接用内置快照，不再先拉 CSV（线上拉取会卡） ---------- */
 const BOOT_TABLES = ["中古韵字判定表.csv", "中古音韵地位表.csv", "中古多音字表.csv",
                      "中古拟音表.csv", "异体字表.csv", "简繁词组.csv", "生僻字表.csv",
                      "广韵释义表.csv"];
@@ -92,71 +92,25 @@ async function boot(){
 
   const scr = document.getElementById("boot-screen");
   const status = document.getElementById("boot-status");
+  if (status) status.textContent = "正在载入内置数据…";
 
-  const renderStatus = () => {
-    const lines = BOOT_TABLES.map(n => {
-      const d = DataHub.get(n);
-      const ok = d && d.objects && d.objects.length;
-      const extra = ok ? "（" + d.objects.length + " 行）" : (d && d.error ? "（" + d.error + "）" : "（未加载）");
-      return (ok ? "✓ " : "✗ ") + n + extra;
-    });
-    lines.push(location.protocol === "file:"
-      ? '<span class="mount-note">离线快照模式：数据来自内置 data-bundle.js。如有更新，替换该文件（或运行 python tools/build_data_bundle.py 重建）后刷新本页；线上版可直接「更新数据」拉取最新。</span>'
-      : '<span class="mount-note">联网模式：点「更新数据」会重新拉取 data/ 下的最新 CSV。</span>');
-    status.innerHTML = lines.join("<br>");
-  };
+  /* 只解析 data/data-bundle.js，不发起任何 CSV 网络请求；只有缺表时才回退拉取 */
+  await Promise.all(BOOT_TABLES.map(async n => {
+    if (!DataHub.loadFromBundle(n)) await DataHub.load(n);
+  }));
 
-  const bootBtns = () => Array.from(document.querySelectorAll(".boot-row, #boot-update"));
-  const updateData = async () => {
-    bootBtns().forEach(b => { b.disabled = true; });   // 数据就绪前不可进入，避免空索引
-    status.textContent = "正在更新数据…";
-    await Promise.all(BOOT_TABLES.map(n => DataHub.load(n)));
-    renderStatus();
-    bootBtns().forEach(b => { b.disabled = false; });
-    toast("数据已更新");
-  };
+  if (scr) scr.remove();
+  applySiteInfo();
+  setConn(true, "静态托管 · 内置数据快照");
 
-  const enter = () => {
-    if (scr) scr.remove();
-    applySiteInfo();
-    if (location.protocol === "file:"){
-      setConn(true, "离线模式 · 内置数据快照");
-    } else {
-      /* SSE：接收 server.py 的数据变化推送（开发/本机预览用；纯静态部署时不生效） */
-      try{
-        const es = new EventSource("/events");
-        es.onopen  = () => setConn(true, "已连接 · 热更新开启");
-        es.onerror = () => setConn(false, "热更新未启用（静态托管属正常）");
-        es.addEventListener("data-changed", ev => {
-          let info = null;
-          try { info = JSON.parse(ev.data); } catch(e){ return; }
-          if (info && info.changed && info.changed.length){
-            DataHub.refresh(info.changed);
-            toast("数据已更新：" + info.changed.join("、") + "  " + (info.time || ""));
-          }
-        });
-      }catch(e){ setConn(false, ""); }
-    }
-    App.route();
-  };
-
-  /* 上次位置：没有记忆时进第 1 页 */
-  let lastId = "";
-  try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
-  if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
-
-  const go = (id) => {
-    if ((location.hash || "") !== "#/" + id) location.hash = "#/" + id;
-    enter();
-  };
-
-  const bu = document.getElementById("boot-update");
-  if (bu) bu.onclick = updateData;
-  const bl = document.getElementById("boot-last");
-  if (bl) bl.onclick = () => go(lastId);
-  document.querySelectorAll("[data-boot-page]").forEach(b =>
-    b.onclick = () => go(b.dataset.bootPage));
-  await updateData();   // 自动先拉一遍；用户可在启动页再点「更新数据」
+  /* 没有 hash 时回到上次打开的页面（replaceState 不触发 hashchange，避免渲染两次） */
+  if (!location.hash){
+    let lastId = "";
+    try{ lastId = localStorage.getItem("yz:lastPage") || ""; }catch(e){ lastId = ""; }
+    if (!/^p[1-6]$/.test(lastId)) lastId = "p1";
+    try{ history.replaceState(null, "", "#/" + lastId); }catch(e){ }
+  }
+  App.route();
 }
 
 if (document.readyState === "loading"){
