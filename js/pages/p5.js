@@ -206,6 +206,189 @@ const P5 = {
     }catch(e){ return []; }
   },
 
+  /* 释义表是否有这个字头 / 有几条（2b：只在释义表收的异体字） */
+  glossHas(ch){ return typeof glossRowsOf === "function" && glossRowsOf(ch).length > 0; },
+  glossN(ch){ return typeof glossRowsOf === "function" ? glossRowsOf(ch).length : 0; },
+  /* 广韵行数 / 总条数：给“广韵字形优先”打分 */
+  glossWeight(ch){
+    const rows = glossRowsOf(ch);
+    let gy = 0;
+    rows.forEach(o => {
+      if (!(o["小韻號"] || "").trim()) return;
+      const c = (o["字頭"] || "").trim();
+      const mm = c.match(/^([^〈]+)〈([^〉]+)〉$/);
+      const base = mm ? mm[1].trim() : c;
+      if (base === ch) gy++;
+    });
+    return { gy, n: rows.length };
+  },
+  /* 反切显示：广韵主切在前，括号内补副切与王三反切（“芳未（芳味）”“仕叱（崱瑟 仕乙）”） */
+  fanqieDisplay(ch, fq){
+    const raw = String(fq || "").trim();
+    if (!raw) return "";
+    const m = raw.match(/^(.*?)[（(](.*?)[）)]\s*$/);
+    const main = m ? m[1].trim() : raw;
+    let alts = m ? m[2].split(/[\s、,，]+/).map(x => x.trim()).filter(Boolean) : [];
+    const rows = glossRowsOf(ch);
+    const keys = fqKeys(main);
+    const row = rows.find(o => fqKeys(o["反切或直音"]).some(x => keys.indexOf(x) >= 0));
+    if (row){
+      (row["王三反切"] || "").split("；").map(x => x.trim()).filter(Boolean).forEach(x => {
+        if (x !== main && alts.indexOf(x) < 0) alts.push(x);
+      });
+    }
+    const pos = row ? (row["切韻音系描述"] || "") : "";
+    const wsRow = rows.find(o => !(o["小韻號"] || "").trim() && (o["王三釋義"] || "").trim() &&
+      (!pos || (o["切韻音系描述"] || "") === pos));
+    if (wsRow){
+      const wsFq = (wsRow["王三反切"] || "").trim() || (wsRow["反切或直音"] || "").trim();
+      wsFq.split("；").map(x => x.trim()).filter(Boolean).forEach(x => {
+        if (x !== main && alts.indexOf(x) < 0) alts.push(x);
+      });
+    }
+    alts = alts.filter(x => x && x !== main);
+    return alts.length ? main + "（" + alts.join(" ") + "）" : main;
+  },
+  /* 广韵同音同释文首字索引：2b 字头没有异体关系时，用“同地位 + 同释文”找正体
+     （2026-12-17 用户复核：215 个挂回；同小韵首字不算——如 楤 的首字是 悤，正体应是同释文的 樬） */
+  buildGlossHeads(){
+    const byDescGl = new Map(), glAll = new Map();
+    /* 释文里的 [A/B] 是校注异文：两种都生成，便于对上广韵的正体 */
+    const glKeys = s => {
+      const t = String(s || "").replace(/〈[^〉]*〉/g, "").replace(/[（）()]/g, "");
+      const out = new Set();
+      const walk = (x, d) => {
+        const m = x.match(/\[([^\]]*)\]/);
+        if (!m || d > 6){ out.add(x.replace(/\s/g, "")); return; }
+        const pre = x.slice(0, m.index), post = x.slice(m.index + m[0].length);
+        m[1].split("/").forEach(o => walk(pre + o + post, d + 1));
+      };
+      /* 合并后的释文用「；」拼了多条：每条都作为独立键 */
+      t.split("；").forEach(seg => walk(seg, 0));
+      return [...out].filter(Boolean);
+    };
+    const d = DataHub.get("广韵释义表.csv");
+    ((d && d.objects) || []).forEach(o => {
+      if (!(o["小韻號"] || "").trim()) return;
+      const c = (o["字頭"] || "").trim();
+      if (!c) return;
+      const base = c.replace(/〈.*?〉/g, "").trim() || c;
+      const desc = (o["切韻音系描述"] || "").trim();
+      glKeys(o["釋義"]).forEach(gl => {
+        if (desc){
+          const k = desc + "|" + gl;
+          if (!byDescGl.has(k)) byDescGl.set(k, []);
+          if (byDescGl.get(k).indexOf(base) < 0) byDescGl.get(k).push(base);
+        }
+        if (!glAll.has(gl)) glAll.set(gl, []);
+        if (glAll.get(gl).indexOf(base) < 0) glAll.get(gl).push(base);
+      });
+    });
+    this.glossHeads = { byDescGl, glAll, glKeys };
+  },
+  gyHeadOf(ch){
+    if (!this.glossHeads) this.buildGlossHeads();
+    const H = this.glossHeads;
+    const rows = glossRowsOf(ch);
+    for (const o of rows){
+      const c = (o["字頭"] || "").trim();
+      /* 字头本身是“正体〈异体〉”（如 爼〈俎〉），ch 在括号里 → 正体是前半 */
+      const mm = c.match(/^([^〈]+)〈([^〉]+)〉$/);
+      if (mm && (o["小韻號"] || "").trim() && mm[2].indexOf(ch) >= 0){
+        const base = mm[1].trim();
+        if (base && base !== ch) return base;
+      }
+      if ((o["小韻號"] || "").trim()) continue;
+      const desc = (o["切韻音系描述"] || "").trim();
+      const heads = new Set();
+      H.glKeys(o["釋義"]).forEach(gl => {
+        if (desc){
+          const a = H.byDescGl.get(desc + "|" + gl) || [];
+          if (a.length === 1) heads.add(a[0]);
+        } else {
+          const a = H.glAll.get(gl) || [];
+          if (a.length === 1) heads.add(a[0]);
+        }
+      });
+      heads.delete(ch);
+      if (heads.size === 1) return [...heads][0];
+    }
+    return "";
+  },
+
+  /* 字头写成“正体〈异体〉”（如 爼〈俎〉、𪔝〈𪔜〉）时，括号里的字以正体为准 */
+  compoundBaseOf(ch){
+    for (const o of glossRowsOf(ch)){
+      const c = (o["字頭"] || "").trim();
+      const mm = c.match(/^([^〈]+)〈([^〉]+)〉$/);
+      if (mm && (o["小韻號"] || "").trim() && mm[2].indexOf(ch) >= 0){
+        const base = mm[1].trim();
+        if (base && base !== ch) return base;
+      }
+    }
+    return "";
+  },
+
+  /* 异体字表直查：把 全等/語義交疊/簡體/繁體/其他異體 五列都算上
+     （异体图不连简繁；这里补上，仍避开 P1 的 EXCLUDED 对） */
+  buildYitiIdx(){
+    const rows = new Map(), rev = new Map();
+    const d = DataHub.get("异体字表.csv");
+    ((d && d.objects) || []).forEach(o => {
+      const e = (o["#字"] || "").trim();
+      if (!e) return;
+      rows.set(e, o);
+      ["全等", "語義交疊", "簡體", "繁體", "其他異體"].forEach(k => {
+        Array.from(o[k] || "").forEach(c => {
+          if (!c) return;
+          if (!rev.has(c)) rev.set(c, new Set());
+          rev.get(c).add(e);
+        });
+      });
+    });
+    this.yitiRows = rows; this.yitiRev = rev;
+  },
+  yitiNear(ch){
+    if (!this.yitiRev) this.buildYitiIdx();
+    const out = new Set();
+    const addRow = o => {
+      if (!o) return;
+      ["全等", "語義交疊", "簡體", "繁體", "其他異體"].forEach(k =>
+        Array.from(o[k] || "").forEach(c => out.add(c)));
+    };
+    addRow(this.yitiRows.get(ch));
+    (this.yitiRev.get(ch) || []).forEach(e => { out.add(e); addRow(this.yitiRows.get(e)); });
+    out.delete(ch);
+    const exC = (typeof P1 !== "undefined" && P1.EXCLUDED_CHARS) ? P1.EXCLUDED_CHARS : new Set();
+    const exP = (typeof P1 !== "undefined" && P1.EXCLUDED_EQUIV) ? P1.EXCLUDED_EQUIV : new Set();
+    return [...out].filter(c => c && !exC.has(c) && !exP.has(ch + "|" + c) && !exP.has(c + "|" + ch));
+  },
+
+  /* 正查用字形候选：判定表可查的 + 只在释义表收录的异体（2026-12-17）
+     例：众 → 眾 / 衆，騘 → 驄，潨 → 潀 */
+  variantsOf(ch){
+    const jm = this.judge();
+    const set = new Set([ch]);
+    const add = v => { if (v) set.add(v); };
+    if (typeof P1 !== "undefined"){
+      const cands = P1.charCands ? P1.charCands(ch) : null;
+      (cands || []).forEach(add);
+      if (P1.buildYitizi && (!P1.yitiziGraph || !P1.yitiziGraph.size)) P1.buildYitizi();
+      const g = P1.yitiziGraph;
+      if (g){
+        (g.get(ch) || []).forEach(add);
+        [...set].forEach(v => (g.get(v) || []).forEach(add));
+      }
+      if (P1.buildS2T && (!P1.charMap || !P1.charMap.size)) P1.buildS2T();
+      if (P1.charMap) (P1.charMap.get(ch) || []).forEach(add);
+      if (P1.charRev) (P1.charRev.get(ch) || []).forEach(add);
+    }
+    this.yitiNear(ch).forEach(add);
+    add(this.gyHeadOf(ch));
+    add(this.compoundBaseOf(ch));
+    return [...set].filter(v => jm.has(v) || this.glossHas(v));
+  },
+
   /* 判定索引：为空则重建（防止挂载早于数据就绪） */
   judge(){
     if (!this.judgeMap || !this.judgeMap.size) this.buildJudge();
@@ -292,6 +475,7 @@ const P5 = {
     if (key === "韻系") return o["韻"] || "";
     if (key === "聲類") return this.shengLeiOf(o);
     if (key === "释义") return ch ? (glossForReading(ch, o["反切"]) || "—") : "—";
+    if (key === "反切") return ch ? this.fanqieDisplay(ch, o["反切"]) : (o["反切"] || "");
     return o[key] || "";
   },
 
@@ -335,9 +519,10 @@ const P5 = {
       ' <button id="p5-readpop-close" style="float:right;border:none;background:none;cursor:pointer;font-size:16px;line-height:1">✕</button></div>' +
       rows.map(o => {
         const g = glossForReading(ch, o["反切"]);
+        const fqShow = this.fanqieDisplay(ch, o["反切"]);
         return '<div class="gloss-row"><div class="gloss-rh">' + esc(this.markOf(o)) +
           "（" + esc(o["音韻地位"] || "") + "）" +
-          (o["反切"] ? "　反切 " + esc(o["反切"]) : "") + "</div>" +
+          (fqShow ? "　反切 " + esc(fqShow) : "") + "</div>" +
           (g ? '<div class="gloss-tx">' + esc(g) + "</div>" : "") + "</div>";
       }).join("") +
       (r.note ? '<div class="mount-note" style="margin:2px 0 0">' + esc(r.note) + "</div>" : "") +
@@ -405,12 +590,27 @@ const P5 = {
     if (!chars.length){ this.state.result = null; return; }
     if (chars.length > 100) toast("单字查询最多 100 个字，已取前 100 个");
     const res = chars.slice(0, 100).map(ch => {
-      const cands = (typeof P1 !== "undefined" && P1.charCands) ? P1.charCands(ch) : null;
-      const variants = (cands && cands.length) ? cands.slice() : [ch];
+      const variants = this.variantsOf(ch);
+      if (!variants.length) variants.push(ch);
       const pick = this.state.varPick[ch];
-      const use = variants.indexOf(pick) >= 0 ? pick :
-        (typeof P1 !== "undefined" && P1.commonGlyph ? P1.commonGlyph(variants) : variants[0]);
-      const r = this.lookup(use);
+      let use;
+      if (pick && variants.indexOf(pick) >= 0) use = pick;
+      /* 默认：输入本身是广韵字形（有 小韻號 行）就保留；否则按「判定表可查 → 广韵行数 → 释义条数」排序取第一 */
+      else if (variants.indexOf(ch) >= 0 && this.glossWeight(ch).gy > 0) use = ch;
+      else {
+        const score = v => { const w = this.glossWeight(v); return [this.judge().has(v) ? 1 : 0, w.gy, w.n]; };
+        use = variants.slice().sort((a, b) => {
+          const A = score(a), B = score(b);
+          return (B[0] - A[0]) || (B[1] - A[1]) || (B[2] - A[2]);
+        })[0];
+      }
+      let r = this.lookup(use);
+      let glossOnly = false, glossN = 0;
+      if (!this.judge().has(use) && this.glossHas(use)){
+        glossN = this.glossN(use);
+        r = { hits: [], note: "判定表未收录；《广韵》释义表有 " + glossN + " 条，点「释义」查看" };
+        glossOnly = true;
+      }
       const common = commonReadingOf(use);
       const hits = r.hits.slice().sort((a, b) => {
         const ca = a["音韻地位"] === common, cb = b["音韻地位"] === common;
@@ -419,7 +619,7 @@ const P5 = {
         if (va !== vb) return (va < 0 ? 9 : va) - (vb < 0 ? 9 : vb);
         return (a["音韻地位"] || "").localeCompare(b["音韻地位"] || "", "zh");
       });
-      return { srcCh: ch, ch: use, variants, hits, note: r.note };
+      return { srcCh: ch, ch: use, variants, hits, note: r.note, glossOnly, glossN };
     });
     this.state.result = { chars: res, total: res.reduce((n, r) => n + r.hits.length, 0) };
   },
@@ -741,6 +941,9 @@ const P5 = {
         '<button data-p5-tog="' + esc(c.ch) + '">' +
         (expanded ? "折叠其余" : "展开其余 " + (n - 1) + " 条") + "</button> " +
         '<button data-p5-gloss="' + esc(c.ch) + '">释义</button>';
+    }
+    if (!inner && c.glossOnly){
+      inner = '<button data-p5-gloss="' + esc(c.ch) + '">释义（' + (c.glossN || 0) + ' 条）</button>';
     }
     if (!inner && !varSel) return "";
     return '<tr class="p5-ctrl p5-char-end"><td colspan="' + span + '">' + varSel + inner + "</td></tr>";

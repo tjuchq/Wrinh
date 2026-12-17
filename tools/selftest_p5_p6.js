@@ -616,6 +616,28 @@ const srow = P5.ctrlRow(single, 3);
 check("P5 非多音且无异体：不生成释义按钮行",
       single && single.hits.length === 1 && single.variants.length === 1 &&
       srow.indexOf("释义") < 0, srow);
+
+/* 2b：只在释义表收录的异体字头（2026-12-17 用户要求；默认取广韵字形） */
+P5.state.query = "衆"; P5.state.varPick = {}; P5.runQuery();
+const zb = P5.state.result.chars[0];
+check("P5 2b：衆 默认广韵字形 眾，下拉含 衆", zb && zb.ch === "眾" && zb.hits.length > 0 && zb.variants.includes("衆"),
+      zb ? zb.ch + "·" + zb.variants.join("/") : "");
+P5.state.varPick["衆"] = "衆"; P5.runQuery();
+const zb2 = P5.state.result.chars[0];
+check("P5 释义表-only：选 衆 后 2 条", zb2 && zb2.ch === "衆" && zb2.glossOnly && zb2.glossN === 2,
+      zb2 ? zb2.ch + "·" + zb2.glossN : "");
+P5.state.query = "众"; P5.state.varPick = {}; P5.runQuery();
+const zc = P5.state.result.chars[0];
+check("P5 2b：众 默认 眾、下拉含 衆", zc && zc.ch === "眾" && zc.variants.includes("衆"),
+      zc ? zc.ch + "·" + zc.variants.join("/") : "");
+P5.state.query = "騘"; P5.state.varPick = {}; P5.runQuery();
+const zs = P5.state.result.chars[0];
+check("P5 2b：騘 默认广韵字形 驄", zs && zs.ch === "驄" && zs.hits.length > 0 && zs.variants.includes("騘"),
+      zs ? zs.ch + "·" + zs.variants.join("/") : "");
+P5.state.varPick["騘"] = "騘"; P5.runQuery();
+const zs2 = P5.state.result.chars[0];
+check("P5 2b：选 騘 后 glossOnly 1 条", zs2 && zs2.ch === "騘" && zs2.glossOnly && zs2.glossN === 1,
+      zs2 ? zs2.ch + "·" + zs2.glossN : "");
 P6.state.query = "云"; P6.state.varPick = {};
 
 /* 常见音排序：P5 命中、P6 读音、释义弹窗都按常见音优先 */

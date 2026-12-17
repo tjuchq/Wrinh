@@ -98,8 +98,18 @@ function glossRowsOf(ch){
     d.objects.forEach(o => {
       const c = (o["字頭"] || o["字"] || "").trim();
       if (!c) return;
-      if (!m.has(c)) m.set(c, []);
-      m.get(c).push(o);
+      const add = k => {
+        if (!k) return;
+        if (!m.has(k)) m.set(k, []);
+        if (m.get(k).indexOf(o) < 0) m.get(k).push(o);
+      };
+      add(c);
+      /* 字头带异体注的（如 爼〈俎〉、𪔝〈𪔜〉）：拆开也让两边的字查得到 */
+      const mm = c.match(/^([^〈]+)〈([^〉]+)〉$/);
+      if (mm){
+        add(mm[1].trim());
+        for (const x of mm[2]) add(x);
+      }
     });
     _glossIndex = m;
   }
@@ -148,6 +158,28 @@ function sortGlossRows(ch, rows){
 
 function normFq(s){ return String(s || "").replace(/[切音\s]/g, ""); }
 
+/* 反切校注：X〈Y〉/X｟Y｠/X〖Y〗 可能是「X 改成 Y」，也可能只是异文；
+   查读音时两种都试（扶涕〈沸〉切 → 扶沸 / 扶涕），避免漏配（2026-12-17） */
+function fqKeys(s){
+  const raw = String(s || "").trim();
+  const out = [normFq(raw)];
+  /* 反切并列：“五剄（五冷）”“仕叱（崱瑟 仕乙）”→ 主切与括号内各切都算 */
+  const pm = raw.match(/^(.*?)[（(](.*?)[）)]\s*$/);
+  if (pm){
+    out.push(normFq(pm[1]));
+    pm[2].split(/[\s、,，]+/).forEach(x => out.push(normFq(x)));
+  }
+  let t = raw;
+  for (let i = 0; i < 6; i++){
+    const t2 = t.replace(/(.)[〈｟〖]([^〉｠〗]*)[〉｠〗]/, "$2");
+    if (t2 === t) break;
+    t = t2;
+  }
+  out.push(normFq(t));
+  out.push(normFq(raw.replace(/[〈｟〖][^〉｠〗]*[〉｠〗]/g, "")));
+  return out.filter((x, i) => x && out.indexOf(x) === i);
+}
+
 function glossTextOf(o){
   const a = (o["釋義"] || "").trim(), b = (o["王三釋義"] || "").trim();
   return a && b ? a + "；" + b : (a || b);
@@ -155,9 +187,12 @@ function glossTextOf(o){
 function glossForReading(ch, fanqie){
   const rows = glossRowsOf(ch);
   if (!rows.length) return "";
-  const k = normFq(fanqie);
-  if (k){
-    const hit = rows.find(o => normFq(o["反切或直音"]) === k);
+  const keys = fqKeys(fanqie);
+  if (keys.length){
+    const hit = rows.find(o => {
+      const rk = fqKeys(o["反切或直音"]);
+      return rk.some(x => keys.indexOf(x) >= 0);
+    });
     if (hit) return glossTextOf(hit);
   }
   return rows.length === 1 ? glossTextOf(rows[0]) : "";
@@ -177,7 +212,7 @@ async function showGlossPopup(ch, ev, fanqie){
   const old = document.getElementById("gloss-pop");
   if (old) old.remove();
   const rows = sortGlossRows(ch, glossRowsOf(ch));
-  const key = normFq(fanqie);
+  const keys = fqKeys(fanqie);
   const pop = document.createElement("div");
   pop.id = "gloss-pop";
   pop.style.cssText = "position:fixed;z-index:70;background:#fffdf6;border:1px solid #d8d2c4;" +
@@ -185,7 +220,7 @@ async function showGlossPopup(ch, ev, fanqie){
     "line-height:1.7;max-width:min(560px,92vw);max-height:60vh;overflow:auto";
   const body = rows.length
     ? rows.map(o => {
-        const on = key && normFq(o["反切或直音"]) === key;
+        const on = keys.length && fqKeys(o["反切或直音"]).some(x => keys.indexOf(x) >= 0);
         return '<div class="gloss-row' + (on ? " on" : "") + '">' +
           '<div class="gloss-rh">' + esc(o["切韻音系描述"] || "") +
           "（" + esc(o["反切或直音"] || "") + "）</div>" +

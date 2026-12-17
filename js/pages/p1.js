@@ -146,7 +146,7 @@ const P1 = {
       const exPair = (a, b) =>
         this.EXCLUDED_EQUIV.has(a + "|" + b) || this.EXCLUDED_EQUIV.has(b + "|" + a);
       /* 全等 */
-      let equiv = (o["全等"] || "").split("").filter(c =>
+      let equiv = Array.from(o["全等"] || "").filter(c =>
         !this.EXCLUDED_CHARS.has(c) && !exPair(entry, c));
       if (equiv.length && !this.EXCLUDED_CHARS.has(entry)){
         union(entry, equiv[0]);
@@ -155,7 +155,7 @@ const P1 = {
       /* 交叠（含其他異體） */
       const inter = (o["語義交疊"] || "") + (o["其他異體"] || "");
       if (inter){
-        const mems = [...new Set((entry + inter).split(""))]
+        const mems = [...new Set(Array.from(entry + inter))]
           .filter(c => !this.EXCLUDED_CHARS.has(c));
         if (mems.length > 1) groups.push(mems);
       }
@@ -322,7 +322,7 @@ const P1 = {
     const wantVals = Object.keys(vf.vals).filter(k => vf.vals[k]);
     const wantShes = Object.keys(vf.shes).filter(k => vf.shes[k]);
     const search = (vf.search || "").trim();
-    const chars = [...new Set(search.split(""))];
+    const chars = [...new Set(Array.from(search))];
     if (!wantVals.length && !wantShes.length && !chars.length) return true;
     return r.chars.some(c => {
       if (wantVals.length && !wantVals.includes(c.chosen)) return false;
