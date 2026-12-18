@@ -159,5 +159,13 @@ eq(lstQ.length, 68, "切韵固定序列共 68 个");
 P2Graph.buildYinYm();
 eq(P2Graph.yinYm1["微"], "ɨj", "数据：微 韵母=ɨj（w 在介音）");
 
+/* ⑤ 段内默认读音：与页1/页3 同一份实现（上去通押段先保同声同摄，同分比常见音） */
+(function(){
+  const items = ["度","數","處","暮","語","付"].map(ch => ({ ch, val: "", pos: "" }));
+  P2Graph.applySegContext([items]);
+  eq(items.map(i => i.val).join(" "),
+     "模去 虞去 魚去 模去 魚上 虞去",
+     "页2 上去通押段：處/數 取去、語 取上（与页1/页3 同一实现）");
+})();
 console.log(failed ? "\n" + failed + " 项失败" : "\n全部通过");
 process.exit(failed ? 1 : 0);

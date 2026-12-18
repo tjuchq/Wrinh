@@ -284,6 +284,49 @@ function segScoreOf(v, yunmu, she, tone, common, ctx){
   return s;
 }
 
+/* 段内多音字消歧的唯一实现：页1 提取/转换、页2 力导向、页3 押韵分析都调本函数，
+   不再各写一份打分循环（2026-12-18 统一）。
+   items = [{ cands:[候选], chosen:当前候选, fixed:是否人为指定 }]；
+   候选字段：s 音韻地位、v 判定值、yunmu 韻+等、she 攝、tone 聲、common 是否常见音。
+   逐字处理：把该字从段内计数中剔除后按 segScoreOf 打分，胜者写回 chosen；
+   已定读音（fixed）与单读字只作为其它字的段内环境，不被改动。 */
+function segResolveReadings(items){
+  const list = items || [];
+  const tally = excl => {
+    const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
+    list.forEach(it => {
+      if (it === excl) return;
+      const c = it.chosen;
+      if (!c) return;
+      if (c.v) cnt[c.v] = (cnt[c.v] || 0) + 1;
+      const ym = c.yunmu || c.ym || "";
+      if (ym) rcnt[ym] = (rcnt[ym] || 0) + 1;
+      if (c.she) scnt[c.she] = (scnt[c.she] || 0) + 1;
+      const td = c.tone || segToneOf(c.s || c.pos);
+      if (td) tcnt[td] = (tcnt[td] || 0) + 1;
+    });
+    return { cnt: cnt, rcnt: rcnt, scnt: scnt, tcnt: tcnt };
+  };
+  list.forEach(it => {
+    if (it.fixed) return;
+    const cands = (it.cands || []).filter(c => c && (c.s || c.pos));
+    if (cands.length < 2) return;
+    const t = tally(it);
+    const ctx = { cnt: t.cnt, rcnt: t.rcnt, scnt: t.scnt, tone: segToneMain(t.tcnt) };
+    let best = null, bs = -1;
+    cands.forEach(cd => {
+      const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
+        cd.tone || segToneOf(cd.s || cd.pos), !!cd.common, ctx);
+      if (s > bs){ bs = s; best = cd; }
+    });
+    if (best && bs <= 0){
+      const cc = cands.find(x => x.common);
+      if (cc) best = cc;
+    }
+    if (best) it.chosen = best;
+  });
+  return list;
+}
 /* 弹窗按视口定位（配合 position:fixed + document.body）：
    容器有 overflow:hidden 时，绝对定位的弹窗会被裁切，故一律挂到 body 上算坐标。 */
 function placePopAt(pop, ev){

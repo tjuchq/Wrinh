@@ -252,8 +252,9 @@ const P2Graph = {
     return this.buildFromSegs(segs);
   },
 
-  /* 跟韵段（与页1 同一算法）：无读音标识的多音字按段内环境打分——
-     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2）（utils.segScoreOf） */
+  /* 跟韵段（与页1 同一份实现）：无读音标识的多音字按段内环境打分——
+     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2）
+     （utils.segResolveReadings / segScoreOf） */
   applySegContext(segs){
     if (typeof P1 === "undefined" || !P1.judgeChar) return;
     segs.forEach(seg => {
@@ -288,45 +289,12 @@ const P2Graph = {
         }
         return { it, cands, chosen: cands[0] || null, fixed: false };
       });
-      const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
-      info.forEach(x => {
-        const c = x.chosen; if (!c) return;
-        if (c.v) cnt[c.v] = (cnt[c.v] || 0) + 1;
-        if (c.yunmu) rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
-        if (c.she) scnt[c.she] = (scnt[c.she] || 0) + 1;
-        const td = c.tone || segToneOf(c.s);
-        if (td) tcnt[td] = (tcnt[td] || 0) + 1;
-      });
-      info.forEach(x => {
-        const c = x.chosen; if (!c) return;
-        cnt[c.v] = Math.max(0, (cnt[c.v] || 0) - 1);
-        rcnt[c.yunmu] = Math.max(0, (rcnt[c.yunmu] || 0) - 1);
-        scnt[c.she] = Math.max(0, (scnt[c.she] || 0) - 1);
-        const selfTone = c.tone || segToneOf(c.s);
-        if (selfTone) tcnt[selfTone] = Math.max(0, (tcnt[selfTone] || 0) - 1);
-        if (!x.fixed && x.cands.length > 1){
-          const cp = (typeof P1 !== "undefined" && P1.commonReading)
-            ? P1.commonReading(x.it.ch) : "";
-          const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
-          let best = x.cands[0], bs = -1;
-          x.cands.forEach(cd => {
-            const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
-              cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
-            if (s > bs){ bs = s; best = cd; }
-          });
-          if (best && bs <= 0){
-            const cc = x.cands.find(c2 => c2.s === cp);
-            if (cc) best = cc;
-          }
-          if (best) x.it.val = this.sToMark(best.s);
-        }
-        if (!x.fixed && x.cands.length === 1){
-          x.it.val = this.sToMark(x.cands[0].s);
-        }
-        cnt[c.v] = (cnt[c.v] || 0) + 1;
-        rcnt[c.yunmu] = (rcnt[c.yunmu] || 0) + 1;
-        scnt[c.she] = (scnt[c.she] || 0) + 1;
-        if (selfTone) tcnt[selfTone] = (tcnt[selfTone] || 0) + 1;
+      /* 段内消歧走 utils.segResolveReadings（与页1/页3 同一份实现，不再各写一遍） */
+      const wrapped = info.map(x => ({ cands: x.cands, chosen: x.chosen, fixed: x.fixed }));
+      segResolveReadings(wrapped);
+      wrapped.forEach((w, i) => {
+        const x = info[i];
+        if (!x.fixed && w.chosen) x.it.val = this.sToMark(w.chosen.s);
       });
     });
   },

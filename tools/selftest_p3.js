@@ -934,6 +934,31 @@ check("数据：微 韵母=ɨj（w 在介音）",
   sandbox.document.createElement = origCreate;
   P3.stats = null;
 })();
+console.log("\n== 页1/页3 默认读音同一份实现（上去通押段取常见音）==");
+(function(){
+  const LINE = "度數處暮語付";
+  P3.manualStatus = {}; P3.manualYmInfo = {};
+  P3.fromText(LINE);
+  const a = P3.segs[0].items.map(i => i.ch + "=" + i.pos).join(" ");
+  check("页3 无标注段：處/數 取去、語 仍取上",
+        a === "度=定一模去 數=生合三虞去 處=昌開三魚去 暮=明一模去 語=疑開三C魚上 付=幫三C虞去", a);
+  const r = P1.convertLines([LINE])[0];
+  const c = r.items.map(i => i.ch + "=" + i.chosenKey).join(" ");
+  check("页1 同段结果与页3 一致", c === a, c);
+  P3.fromText("數[虞上]處[魚上]");
+  const mk = P3.segs[0].items.map(i => i.mark).join(",");
+  check("显式标音仍按标注保留（不被段内打分改写）", mk === "虞上,魚上", mk);
+  const src = n => fs.readFileSync(path.join(ROOT, "js/pages/" + n), "utf8");
+  const f1 = src("p1.js"), f2 = src("p2.js"), f3 = src("p3.js");
+  const shared = vm.runInContext("typeof segResolveReadings", sandbox);
+  check("页1/页2/页3 都调用 utils.segResolveReadings，且不再各自打分",
+        shared === "function" &&
+        [f1, f2, f3].every(f => f.indexOf("segResolveReadings(wrapped)") > 0) &&
+        [f1, f2, f3].every(f => f.indexOf("segScoreOf(") < 0),
+        "typeof=" + shared + " 页内 segScoreOf 调用=" +
+        [f1, f2, f3].map(f => f.split("segScoreOf(").length - 1).join("/"));
+})();
+
 /* 还原 */
 P3.charGrp = {}; P3.segs = []; P3.groups = []; P3.stats = null;
 P3.ymMode = "cq"; P3.yinEra = "切韵"; P3._yinIdx = null; P3._stash = {}; P3.xifen = false;

@@ -67,7 +67,6 @@ const P3 = {
   ymInfo: {},
   unitOrder: [],
   unitInfo: {},
-  charMap: null,
   mfaByPos: null,        // 音韻地位 → M法地位（M 法链接用）
   mfaNo: null,           // M法地位 → 最小小韻號（排序用）
   mfaMeta: null,         // M法地位 → {yun,deng,zu}（映射到页3韵母组用）
@@ -165,8 +164,9 @@ const P3 = {
     return this.unitKey(c.yun, c.deng, c.zu);
   },
 
-  /* 段内读音消歧（跟韵段）：与页1 同一套打分（utils.segScoreOf）——
-     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2） */
+  /* 段内读音消歧（跟韵段）：与页1/页2 同一份实现（utils.segResolveReadings）——
+     主分先保整段同声同摄，同分先比常见音（+0.6）再比段内主流声调（+0.2）。
+     候选统一带 s/v/yunmu/she/tone/common，故三页共用同一个打分函数。 */
   resolveSeg(raw){
     const cands = raw.map(it => {
       if (this.manualStatus && this.manualStatus[it.ch]){
@@ -175,105 +175,84 @@ const P3 = {
       }
       if (it.pos){
         const p = parseStatus(it.pos);
-        if (p)
-          return [{ ym: this.normYm(p.ym + p.dj), pan: "", pos: it.pos, she: "",
-                    yun: p.ym, deng: p.dj, zu: "", mark: it.pos }];
+        if (p) return [this.pinCand(p, it.pos)];
       }
       if (it.mark && it.mark.length >= 2){
         const p = parseStatus(it.mark);
-        if (p)
-          return [{ ym: this.normYm(p.ym + p.dj), pan: "", pos: it.mark, she: "",
-                    yun: p.ym, deng: p.dj, zu: "", mark: it.mark }];
-        return [{ ym: this.normYm(it.mark.slice(0, -1)), pan: "", she: "", mark: it.mark,
-                  yun: "", deng: "", zu: "" }];
+        if (p) return [this.pinCand(p, it.mark)];
+        const ym = this.normYm(it.mark.slice(0, -1));
+        return [{ ym: ym, yun: "", deng: "", zu: "", pan: "", v: "", she: "",
+                  pos: "", s: "", tone: "", common: false, yunmu: ym, mark: it.mark }];
       }
-      return this.lookupCands(it.ch).map(c => ({
-        ym: this.unitKey(c.yun, c.deng, c.zu),
-        pan: c.pan || "", pos: c.pos || "", she: c.she || "",
-        yun: c.yun, deng: c.deng, zu: c.zu, common: !!c.common }));
+      return this.lookupCands(it.ch);
     });
-    const chosen = cands.map(l => l[0] || null);
-    const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
-    chosen.forEach(cd => {
-      if (!cd) return;
-      if (cd.pan) cnt[cd.pan] = (cnt[cd.pan] || 0) + 1;
-      if (cd.ym) rcnt[cd.ym] = (rcnt[cd.ym] || 0) + 1;
-      if (cd.she) scnt[cd.she] = (scnt[cd.she] || 0) + 1;
-      const td = segToneOf(cd.pos);
-      if (td) tcnt[td] = (tcnt[td] || 0) + 1;
-    });
-    return raw.map((it, i) => {
-      const list = cands[i];
-      if (!list.length) return { ch: it.ch, ym: "" };
-      const self = chosen[i];
-      const fixed = !!(it.mark && it.mark.length >= 2) || !!(self && self.manual);
-      if (!fixed && list.length > 1 && self){
-        cnt[self.pan] = Math.max(0, (cnt[self.pan] || 0) - 1);
-        rcnt[self.ym] = Math.max(0, (rcnt[self.ym] || 0) - 1);
-        scnt[self.she] = Math.max(0, (scnt[self.she] || 0) - 1);
-        const selfTone = segToneOf(self.pos);
-        if (selfTone) tcnt[selfTone] = Math.max(0, (tcnt[selfTone] || 0) - 1);
-        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
-        let best = self, bs = -1;
-        list.forEach(cd => {
-          const s = segScoreOf(cd.pan, cd.ym, cd.she, segToneOf(cd.pos),
-            !!cd.common, ctx);
-          if (s > bs){ bs = s; best = cd; }
-        });
-        if (best && bs <= 0){
-          const cc = list.find(x => x.common);
-          if (cc) best = cc;
-        }
-        cnt[self.pan] = (cnt[self.pan] || 0) + 1;
-        rcnt[self.ym] = (rcnt[self.ym] || 0) + 1;
-        scnt[self.she] = (scnt[self.she] || 0) + 1;
-        if (selfTone) tcnt[selfTone] = (tcnt[selfTone] || 0) + 1;
-        return { ch: it.ch, ym: best.ym, yun: best.yun, deng: best.deng, zu: best.zu,
-                 pos: best.pos || "", mark: it.mark || "" };
-      }
-      return { ch: it.ch, ym: self ? self.ym : "",
-               yun: self ? self.yun : "", deng: self ? self.deng : "", zu: self ? self.zu : "",
-               pos: self ? (self.pos || "") : "", mark: self ? (self.mark || "") : "" };
+    const wrapped = cands.map((l, i) => ({
+      cands: l, chosen: l[0] || null,
+      fixed: l.length < 2 || !!l[0].manual || !!raw[i].pos ||
+             !!(raw[i].mark && raw[i].mark.length >= 2)
+    }));
+    segResolveReadings(wrapped);
+    return wrapped.map((w, i) => {
+      const b = w.chosen;
+      if (!b) return { ch: raw[i].ch, ym: "" };
+      return { ch: raw[i].ch, ym: b.ym || "", yun: b.yun || "",
+               deng: b.deng || "", zu: b.zu || "",
+               pos: b.pos || "", mark: raw[i].mark || "" };
     });
   },
 
-  /* 候选读音：本字 → 繁体候选 → 异体候选
-     注意：判定表同时收了简体形（少数简体字另有一条罕用读音，如「圣」→魂韻），
-     故简体字优先取其繁体形的读音，本字读音保留在后面（供改音菜单切换）。 */
+  /* 文本里预置的读音标识（字(音韻地位) / 字[韻+等+聲]）：单候选，不参与段内重算 */
+  pinCand(p, pos){
+    const ym = this.normYm(p.ym + p.dj);
+    const v = judgeValOf(pos) || "";
+    return { ym: ym, yun: p.ym, deng: p.dj, zu: "", she: "",
+             pan: v, v: v, pos: pos, s: pos, tone: segToneOf(pos),
+             common: false, yunmu: ym, mark: pos };
+  },
+
+  /* 手填读音（页3 局部，不写 CSV）：候选形状与 lookupCands 一致，
+     便于三页共用 utils.segResolveReadings。 */
   manualCand(ch){
     const s = this.manualStatus && this.manualStatus[ch];
     if (!s) return null;
     const p = parseStatus(s);
     if (!p) return null;
-    return { ym: this.normYm(p.ym + p.dj), yun: p.ym, deng: p.dj, zu: "",
-             she: "", pan: "", pos: s, manual: true };
-  },
+    const ym = this.normYm(p.ym + p.dj);
+    const v = judgeValOf(s) || "";
+    return { ym: ym, yun: p.ym, deng: p.dj, zu: "", she: "",
+             pan: v, v: v, pos: s, s: s, tone: segToneOf(s),
+             common: false, yunmu: ym, manual: true };  },
 
+  /* 候选读音：与页1/页2 同一个池子（P1.judgeChar，按音韻地位串逐条保留），
+     再套本页的单元口径 ym = unitKey(韻,等,組)（庄组归二等开关照样生效）。
+     旧版在此按 (韻母,組) 去重，把同韻同等的上/去两读压成了一条，
+     常见音便再没有参与选音的机会——「去/處」因此一直显示上声（2026-12-18 修）。 */
   lookupCands(ch){
-    if (!this.charMap || !Object.keys(this.charMap).length) this.buildCharMap();
-    const own = this.charMap[ch];
-    let s2t = [];
-    if (typeof P1 !== "undefined"){
-      try{
-        if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
-        s2t = P1.charMap.get(ch) || [];
-      }catch(e){ /* 数据未就绪时只按字面匹配 */ }
-    }
-    if (own && !s2t.length) return own;
+    if (typeof P1 === "undefined" || !P1.judgeChar) return [];
     const man = this.manualCand(ch);
     const out = man ? [man] : [];
-    const push = list => (list || []).forEach(c => out.push(c));
-    s2t.forEach(t => push(this.charMap[t]));
-    if (!out.length) this.altChars(ch).forEach(t => push(this.charMap[t]));
-    push(own);
-    if (man && !out.some(c => c.pos === man.pos)) out.unshift(man);
-    const seen = new Set();
-    return out.filter(c => {
-      const k = (c.ym || "") + "|" + (c.zu || "");
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
+    const push = t => {
+      let j = null;
+      try{ j = P1.judgeChar(t); }catch(e){ return; }
+      ((j && j.candidates) || []).forEach(c => {
+        if (!c.s || out.some(x => x.s === c.s)) return;
+        const yun = c.ym || "", deng = c.dj || "", zu = c.zu || "";
+        const unit = this.unitKey(yun, deng, zu);
+        out.push({ ym: unit, yun: yun, deng: deng, zu: zu,
+                   pan: c.v || "", v: c.v || "", she: c.she || "",
+                   pos: c.s, s: c.s, tone: c.tone || segToneOf(c.s),
+                   common: !!c.common, yunmu: unit, via: c.via || "" });
+      });
+    };
+    let s2t = [];
+    try{
+      if (!P1.charMap || !P1.charMap.size) P1.buildS2T();
+      s2t = P1.charMap.get(ch) || [];
+    }catch(e){ s2t = []; }
+    s2t.forEach(push);
+    push(ch);
+    if (out.length <= (man ? 1 : 0)) this.altChars(ch).forEach(push);
+    return out;
   },
 
   altChars(ch){
@@ -304,31 +283,6 @@ const P3 = {
     return t.length >= 2 ? t.slice(0, -1) : "";
   },
 
-  buildCharMap(){
-    const map = {};
-    const d = DataHub.get("中古韵字判定表.csv");
-    if (d && d.objects){
-      d.objects.forEach(o => {
-        const ch = (o["字"] || "").trim();
-        const yun = (o["韻"] || "").trim();
-        const deng = (o["等"] || "").trim();
-        const zu = (o["組"] || "").trim();
-        if (!ch || !yun) return;
-        const list = map[ch] = map[ch] || [];
-        const ym = this.normYm(yun + deng);
-        if (!list.some(x => x.ym === ym && x.zu === zu)){
-          const pos = (o["音韻地位"] || "").trim();
-          list.push({ ym, yun, deng, zu,
-                      she: (o["攝"] || "").trim(),
-                      pan: (o["判定值"] || "").trim(),
-                      pos,
-                      common: (typeof P1 !== "undefined" && P1.commonReading)
-                        ? P1.commonReading(ch) === pos : false });
-        }
-      });
-    }
-    this.charMap = map;
-  },
 
   /* 单位口径：韵母单元名＝韵+等（与页2 同口径，多等韵才带等）
      庄组归二等开启时，組=莊的字一律按「韻+二」计（如 陽三莊 → 陽二） */

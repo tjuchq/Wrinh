@@ -231,6 +231,13 @@ const P1 = {
     return m.get(ch) || "";
   },
 
+  /* 把选定候选写回字位（页1 两条管线共用；候选字段见 utils.segResolveReadings） */
+  applyCand(c, cd){
+    c.chosenKey = cd.s; c.chosen = cd.v;
+    c.yunmu = cd.yunmu || cd.ym || ""; c.she = cd.she || "";
+    c.tone = cd.tone || segToneOf(cd.s);
+  },
+
   /* 转换用字形候选池：简→繁候选 + 异体候选 +（原字是判定表正字时）原字，
      统一走 commonGlyph 取常见形（避免「繁體」列罕用异体顶掉正字） */
   convCands(src){
@@ -392,7 +399,8 @@ const P1 = {
         v: o["判定值"] || "", s: o["音韻地位"] || "",
         sm: o["母"] || "", kh: o["呼"] || "", dj: o["等"] || "",
         cls: o["類"] || "", ym: o["韻"] || "", tone: o["聲"] || "",
-        she: o["攝"] || "", ydtu: o["韻圖等"] || "",
+        she: o["攝"] || "", ydtu: o["韻圖等"] || "", zu: o["組"] || "",
+        common: (o["常见音"] || "").trim() === "1",
         yunmu: (o["韻"] || "") + (o["等"] || "")   // 韻+等（東一/之三，页2韵母用）
       });
     });
@@ -668,11 +676,7 @@ const P1 = {
                     status: j.status, candidates: j.candidates,
                     chosenKey: null, chosen: null, yunmu: "", she: "",
                     key: g.key, li: 0, fixed: false };
-        const setCd = cd => {
-          c.chosenKey = cd.s; c.chosen = cd.v;
-          c.yunmu = cd.yunmu || cd.ym || ""; c.she = cd.she || "";
-          c.tone = cd.tone || segToneOf(cd.s);
-        };
+        const setCd = cd => this.applyCand(c, cd);
         if (j.candidates.length && j.status !== "missing")
           setCd(j.candidates[0]);
         if (g.pos){
@@ -688,34 +692,14 @@ const P1 = {
         }
         items.push(c);
       }
-      items.forEach(c => {
-        if (c.status !== "poly" || c.fixed) return;
-        const others = items.filter(x => x !== c && x.chosenKey);
-        const cnt = {}, rcnt = {}, scnt = {}, tcnt = {};
-        others.forEach(x => {
-          cnt[x.chosen] = (cnt[x.chosen] || 0) + 1;
-          if (x.yunmu) rcnt[x.yunmu] = (rcnt[x.yunmu] || 0) + 1;
-          if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1;
-          if (x.tone) tcnt[x.tone] = (tcnt[x.tone] || 0) + 1;
-        });
-        const cp = this.commonReading(c.ch);
-        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
-        let best = null, bs = -1;
-        c.candidates.forEach(cd => {
-          const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
-            cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
-          if (s > bs){ bs = s; best = cd; }
-        });
-        if (best && bs <= 0){
-          const cc = c.candidates.find(x => x.s === cp);
-          if (cc) best = cc;
-        }
-        if (best){
-          c.chosenKey = best.s; c.chosen = best.v;
-          c.yunmu = best.yunmu || best.ym || ""; c.she = best.she || "";
-          c.tone = best.tone || segToneOf(best.s);
-        }
-      });
+      /* 段内消歧走 utils.segResolveReadings（页1/页2/页3 同一份实现） */
+      const wrapped = items.map(c => ({
+        cands: c.candidates,
+        fixed: c.fixed || c.status !== "poly",
+        chosen: c.candidates.find(x => x.s === c.chosenKey) || c.candidates[0] || null
+      }));
+      segResolveReadings(wrapped);
+      wrapped.forEach((w, i) => { if (w.chosen) this.applyCand(items[i], w.chosen); });
       const out = items.map(c => c.ch +
         (st.markPoly && c.status === "poly" ? "[" + this.markOf(c) + "]" : "")).join("");
       return { src: line, out, items };
@@ -805,38 +789,26 @@ const P1 = {
     /* 多音字默认值倾向：主分先保整段同声同摄（判定值 ×100 ＋ 韵母 ×5 ＋
        摄 ×3 ＋ 互认摄），同分先比常见音（+0.6）再比段内主流声调（+0.2）——规则集中在
        utils.js 的 segScoreOf/segToneMain，页1/页2/页3 同一套。 */
+    /* 段内消歧走 utils.segResolveReadings（互认摄支持数在其内部 segScoreOf 里算）；
+       用户在页面上手选的读音（polyChoices）视为已定，不参与重算。 */
     results.forEach(r => {
-      r.chars.forEach(c => {
-        if (c.status !== "poly") return;
-        if (st.polyChoices[c.key] &&
-            c.candidates.some(x => x.s === st.polyChoices[c.key])){
+      const wrapped = r.chars.map(c => {
+        const byUser = st.polyChoices[c.key] &&
+          c.candidates.some(x => x.s === st.polyChoices[c.key]);
+        if (byUser){
           c.chosenKey = st.polyChoices[c.key];
           c.chosen = c.candidates.find(x => x.s === c.chosenKey).v;
-          return;
         }
-        if (c.fixed) return;
-        const others = r.chars.filter(x => x !== c && x.chosen);
-        const cnt = {};
-        others.forEach(x => { cnt[x.chosen] = (cnt[x.chosen] || 0) + 1; });
-        const rcnt = {};
-        others.forEach(x => { if (x.yunmu) rcnt[x.yunmu] = (rcnt[x.yunmu] || 0) + 1; });
-        const scnt = {}, tcnt = {};
-        others.forEach(x => { if (x.she) scnt[x.she] = (scnt[x.she] || 0) + 1; });
-        others.forEach(x => { if (x.tone) tcnt[x.tone] = (tcnt[x.tone] || 0) + 1; });
-        const cp = this.commonReading(c.ch);
-        const ctx = { cnt: cnt, rcnt: rcnt, scnt: scnt, tone: segToneMain(tcnt) };
-        let best = null, bs = -1;
-        c.candidates.forEach(cd => {
-          /* 互认摄支持数（江宕/梗曾 ×2，止蟹/遇流效/果假 ×1）在 segScoreOf 里算 */
-          const s = segScoreOf(cd.v, cd.yunmu || cd.ym || "", cd.she || "",
-            cd.tone || segToneOf(cd.s), cd.s === cp, ctx);
-          if (s > bs){ bs = s; best = cd; }
-        });
-        if (best && bs <= 0){
-          const cc = c.candidates.find(x => x.s === cp);
-          if (cc) best = cc;
-        }
-        if (best){ c.chosenKey = best.s; c.chosen = best.v; }
+        return { cands: c.candidates,
+                 fixed: byUser || c.fixed || c.status !== "poly",
+                 chosen: c.candidates.find(x => x.s === c.chosenKey) ||
+                         c.candidates[0] || null };
+      });
+      segResolveReadings(wrapped);
+      wrapped.forEach((w, i) => {
+        const cd = w.chosen;
+        if (!cd) return;
+        r.chars[i].chosenKey = cd.s; r.chars[i].chosen = cd.v;
       });
     });
 
