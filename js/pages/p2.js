@@ -1941,7 +1941,7 @@ const P2Graph = {
           '<div class="mount-note" style="margin-top:4px">改后按新读音重建图形（合并/分字自动处理），并回写来源（页1 或粘贴框）；页1 侧不合筛选的段将随之隐藏，页3 有相同韵段时一并同步。' +
           (showYin ? "拟音按当前时代：" + esc(era) + "。" : "") + '</div>'
         : '<div class="mount-note">判定表未收录该字读音，也无异体可借音；请按切韵着色，在下方「未赋韵母」列表里人工赋音。' +
-            (this.colorMode === "yunmugroup" ? "" : "（当前着色模式不是按切韵，列表暂不显示）") + '</div>' +
+            (this.colorMode === "yunmugroup" ? "" : "（当前着色模式不是「按切韵韵母组」，此列表不显示）") + '</div>' +
           '<div class="btn-row"><button id="p2-ctx-gloss">释义</button>' +
           '<button id="p2-ctx-cancel">关闭</button></div>');
     placePopAt(menu, ev);
@@ -2371,7 +2371,7 @@ registerPage({
       '<div class="mount-note">输入请用<b>繁体</b>；若是简体，请先到页1「转换」模式转换后再粘贴。' +
       '页1 结果含多音字读音，同字异音按不同节点系联，优先用「用页1结果生成」；' +
       '预先选音支持：字[韻+等+聲]（如 思[之平]）、字(音韻地位)（如 去(溪開三C魚上)）、字[音韻地位]（同）；' +
-      '无标识时按段内同类韵打分选音。</div>';
+      '无标识时按段内同类韵打分选音：先保整段同声同摄，同分先比常见音、再比段内主流声调；上/去同判定值，故上去通押段按常见音定。</div>';
     el.appendChild(srcPanel);
 
     const panel = document.createElement("div");
